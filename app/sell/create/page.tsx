@@ -5,8 +5,7 @@ import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { getFirebase } from "../../../lib/firebase"
-import { createListingSchema, type CreateListing } from "../../../lib/schemas"
-import { useForm, Controller, useFieldArray } from "react-hook-form"
+import { useForm, Controller, useFieldArray, type SubmitHandler } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -22,14 +21,11 @@ import { ArrowLeft, ArrowRight, Plus, X, Info, Calendar, Clock } from "lucide-re
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/lib/auth"
 
-// 🔧 new: Firestore client calls
-import {
-  addDoc,
-  collection,
-  doc,
-  serverTimestamp,
-  setDoc,
-} from "firebase/firestore"
+// 👇 unified schema + type from lib
+import { createListingSchema, type CreateListing } from "@/lib/schemas/listing"
+
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
+import { addDoc, collection, doc, serverTimestamp, setDoc } from "firebase/firestore"
 
 // ---------------------------------------------
 // Config / constants
@@ -91,40 +87,69 @@ const daysOfWeek = [
 // LocalStorage key
 const DRAFT_KEY = "kaploosh.createListingDraft.v1"
 
+// Agreement text/version
+const AGREEMENT_VERSION = "2025-08-30"
+const AGREEMENT_TEXT = `
+Kaploosh Seller Broker Agreement (v2025-08-30)
+
+1. Appointment of Broker
+By submitting this listing, you (“Seller”) appoint Kaploosh, LLC (“Broker”) as a non-exclusive broker to market and facilitate the sale of the business described herein.
+
+2. Accuracy of Information
+You represent and warrant that all information provided in this listing is accurate and complete to the best of your knowledge. You agree to promptly update any material changes.
+
+3. Broker’s Duties
+Kaploosh will:
+• Host your listing on the Kaploosh marketplace.
+• Present the business opportunity to qualified buyers.
+• Facilitate introductions, communications, and transaction logistics.
+• Provide optional post-acquisition advisory resources for buyers and sellers.
+
+4. Seller’s Duties
+You agree to:
+• Cooperate with Kaploosh during due diligence and buyer inquiries.
+• Maintain the confidentiality of buyer information.
+• Refrain from engaging in fraudulent, misleading, or unlawful conduct.
+
+5. Marketplace Fee
+Kaploosh charges a success fee (percentage of transaction value) for deals closed through the platform. Exact terms will be disclosed before deal execution. Fees are due upon closing.
+
+6. Confidentiality
+Sensitive data (financials, analytics, code, etc.) will only be shared with buyers who have signed an NDA. Seller acknowledges responsibility for ensuring uploaded documents do not contain unrelated personal or third-party information.
+
+7. No Guarantee of Sale
+Kaploosh does not guarantee a sale, price, or timeline. We provide the marketplace and broker services in good faith but make no warranty of outcome.
+
+8. Term & Termination
+This agreement is effective as of the date of listing submission and remains in force until:
+• The business is sold,
+• The Seller withdraws the listing, or
+• Kaploosh removes the listing due to policy violations.
+
+9. Governing Law
+This Agreement shall be governed by the laws of the State of Montana, without regard to its conflict of law principles.
+
+By checking the box and signing your full legal name, you agree to these terms and appoint Kaploosh as your broker of record for this listing.
+`
+
 // ---------------------------------------------
 // Helpers
 // ---------------------------------------------
-function toCreateListingPayload(data: CreateListing) {
-  return {
-    // Firestore /listings fields (public-ish)
-    title: data.title,
-    description: data.summary,               // map "summary" → "description"
-    category: data.category,
-    monetizationModel: data.monetization,    // rename to final field
-    status: "pending" as const,
-    askingPrice: data.askingPrice,
-    revenue: data.revenue,
-    profit: data.profit,
-    trailing12: data.trailing12,
-    traffic: data.traffic,
-    techStack: data.techStack ?? [],
-    assets: data.assets ?? [],
-    ndaRequired: data.ndaRequired ?? true,
-    // sensitive goes to separate collection
-    sensitive: {
-      domain: data.sensitive?.domain ?? "",
-      repoUrls: data.sensitive?.repoUrls ?? [],
-      analyticsLinks: data.sensitive?.analyticsLinks ?? [],
-      docs: data.sensitive?.docs ?? [],
-    },
+function parseNumLoose(v: unknown): number | undefined {
+  if (typeof v === "number" && !Number.isNaN(v)) return v
+  if (typeof v === "string") {
+    const cleaned = v.replace(/[,$\s]/g, "")
+    if (!cleaned) return undefined
+    const n = Number(cleaned)
+    return Number.isNaN(n) ? undefined : n
   }
+  return undefined
 }
 
 async function saveAvailability(
   uid: string,
   slots: Array<{ day: string; time: string; timezone: string }>
 ) {
-  // Upsert into sellerSettings/{uid}, keeping any other fields intact
   const { db } = getFirebase()
   await setDoc(
     doc(db, "sellerSettings", uid),
@@ -140,9 +165,13 @@ export default function CreateListingPage() {
   const [currentStep, setCurrentStep] = useState(1)
   const [techStackInput, setTechStackInput] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
-
-  // auth-ready gate
   const [authReady, setAuthReady] = useState(false)
+
+  // Agreement modal state
+  const [showAgreement, setShowAgreement] = useState(false)
+  const [agreementName, setAgreementName] = useState("")
+  const [agreementChecked, setAgreementChecked] = useState(false)
+  const [pendingFormData, setPendingFormData] = useState<CreateListing | null>(null)
 
   const router = useRouter()
   const { toast } = useToast()
@@ -165,11 +194,11 @@ export default function CreateListingPage() {
       summary: "",
       category: undefined as unknown as CreateListing["category"],
       monetization: undefined as unknown as CreateListing["monetization"],
-      askingPrice: 0,
-      revenue: 0,
-      profit: 0,
-      trailing12: 0,
-      traffic: 0,
+      askingPrice: "" as unknown as number,
+      revenue: "" as unknown as number,
+      profit: "" as unknown as number,
+      trailing12: "" as unknown as number,
+      traffic: "" as unknown as number,
       techStack: [],
       assets: [],
       ndaRequired: true,
@@ -188,13 +217,13 @@ export default function CreateListingPage() {
       reset({
         title: parsed.title ?? "",
         summary: parsed.summary ?? "",
-        category: parsed.category,
-        monetization: parsed.monetization,
-        askingPrice: parsed.askingPrice ?? 0,
-        revenue: parsed.revenue ?? 0,
-        profit: parsed.profit ?? 0,
-        trailing12: parsed.trailing12 ?? 0,
-        traffic: parsed.traffic ?? 0,
+        category: parsed.category || (undefined as unknown as CreateListing["category"]),
+        monetization: parsed.monetization || (undefined as unknown as CreateListing["monetization"]),
+        askingPrice: parsed.askingPrice ?? "",
+        revenue: parsed.revenue ?? "",
+        profit: parsed.profit ?? "",
+        trailing12: parsed.trailing12 ?? "",
+        traffic: parsed.traffic ?? "",
         techStack: parsed.techStack ?? [],
         assets: parsed.assets ?? [],
         ndaRequired: parsed.ndaRequired ?? true,
@@ -224,7 +253,10 @@ export default function CreateListingPage() {
     fields: callTimeFields,
     append: appendCallTime,
     remove: removeCallTime,
-  } = useFieldArray({ control, name: "availableCallTimes" })
+  } = useFieldArray({
+    control,
+    name: "availableCallTimes",
+  })
 
   const techStack = watch("techStack") || []
 
@@ -234,9 +266,8 @@ export default function CreateListingPage() {
       setTechStackInput("")
     }
   }
-
   const removeTechStack = (tech: string) => {
-    setValue("techStack", techStack.filter((t) => t !== tech))
+    setValue("techStack", techStack.filter((t: string) => t !== tech))
   }
 
   const getFieldsForStep = (step: number): (keyof CreateListing)[] => {
@@ -255,72 +286,130 @@ export default function CreateListingPage() {
     const isValid = await trigger(fieldsToValidate as any)
     if (isValid) setCurrentStep((s) => s + 1)
   }
-
   const prevStep = () => setCurrentStep((s) => s - 1)
-
-  const addCallTime = () => {
-    appendCallTime({ day: "monday", time: "9:00 AM", timezone: "MST" })
-  }
+  const addCallTime = () => appendCallTime({ day: "monday", time: "9:00 AM", timezone: "MST" })
 
   const sendToLoginWithDraft = (draft: unknown) => {
     try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)) } catch {}
     window.location.href = `/auth/login?next=${encodeURIComponent("/sell/create")}`
   }
 
-  const onSubmit = async (data: CreateListing) => {
+  // submit invalid handler
+  const onInvalid = (errs: unknown) => {
+    console.debug("form invalid", errs)
+    toast({
+      title: "Missing info",
+      description: "Please complete required fields (Category & Monetization are common culprits).",
+      variant: "destructive",
+    })
+  }
+
+  // 1) Handle submit → open agreement modal
+  const onSubmit: SubmitHandler<CreateListing> = async (data) => {
+    const { auth } = getFirebase()
+    const effectiveUser = user ?? auth.currentUser
+    if (!effectiveUser) {
+      toast({ title: "Authentication required", description: "Please log in to create a listing." })
+      sendToLoginWithDraft(data)
+      return
+    }
+    setPendingFormData(data)
+    setAgreementName(effectiveUser.displayName || "")
+    setAgreementChecked(false)
+    setShowAgreement(true)
+  }
+
+  // 2) Confirm signature → write to Firestore, route
+  const onConfirmSign = async () => {
+    if (!pendingFormData) return
+    if (!agreementChecked || !agreementName.trim()) {
+      return toast({
+        title: "Signature required",
+        description: "Please check the agreement and type your full legal name.",
+        variant: "destructive",
+      })
+    }
+
     setIsSubmitting(true)
     try {
       const { auth, db } = getFirebase()
       const effectiveUser = user ?? auth.currentUser
       if (!effectiveUser) {
-        toast({ title: "Authentication required", description: "Please log in to create a listing." })
-        sendToLoginWithDraft(data)
+        toast({ title: "Authentication required", description: "Please log in to continue." })
         return
       }
 
-      const payload = toCreateListingPayload(data)
+      const p = pendingFormData
 
-      // 1) write /listings with ownerId and timestamps
+      // robust number parsing (extra safety; resolver already coerces)
+      const askingPrice = parseNumLoose(p.askingPrice) ?? 0
+      const revenue     = parseNumLoose(p.revenue) ?? 0
+      const profit      = parseNumLoose(p.profit) ?? 0
+      const trailing12  = parseNumLoose(p.trailing12) ?? 0
+      const traffic     = parseNumLoose(p.traffic) ?? 0
+
+      // sanitize sensitive payload
+      const domain = (p.sensitive?.domain ?? "").trim()
+      const repoUrls = (p.sensitive?.repoUrls ?? []).map((s: string) => (s ?? "").trim()).filter(Boolean)
+      const analyticsLinks = (p.sensitive?.analyticsLinks ?? []).map((s: string) => (s ?? "").trim()).filter(Boolean)
+      const docs = (p.sensitive?.docs ?? []).map((s: string) => (s ?? "").trim()).filter(Boolean)
+
+      // listings
       const listingRef = await addDoc(collection(db, "listings"), {
         ownerId: effectiveUser.uid,
-        title: payload.title,
-        description: payload.description,
-        category: payload.category,
-        monetizationModel: payload.monetizationModel,
-        status: payload.status,
-        askingPrice: Number(payload.askingPrice) || 0,
-        revenue: Number(payload.revenue) || 0,
-        profit: Number(payload.profit) || 0,
-        trailing12: Number(payload.trailing12) || 0,
-        traffic: Number(payload.traffic) || 0,
-        techStack: payload.techStack,
-        assets: payload.assets,
-        ndaRequired: payload.ndaRequired,
+        sellerUid: effectiveUser.uid,
+        title: p.title,
+        description: (p.summary ?? "").trim(),
+        category: p.category,
+        monetizationModel: p.monetization,
+        status: "in_review",
+        askingPrice,
+        revenue,
+        profit,
+        trailing12,
+        traffic,
+        techStack: p.techStack ?? [],
+        assets: p.assets ?? [],
+        ndaRequired: p.ndaRequired ?? true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       })
 
-      // 2) write /listingSensitive/{listingId} (optional but recommended)
-      await setDoc(doc(db, "listingSensitive", listingRef.id), {
-        domain: payload.sensitive.domain || "",
-        repoUrls: payload.sensitive.repoUrls || [],
-        analyticsLinks: payload.sensitive.analyticsLinks || [],
-        docs: payload.sensitive.docs || [],
-        grantedTo: [],
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }, { merge: true })
+      // listingSensitive
+      await setDoc(
+        doc(db, "listingSensitive", listingRef.id),
+        {
+          domain,
+          repoUrls,
+          analyticsLinks,
+          docs,
+          grantedTo: [],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      )
 
-      // 3) save availability if provided
-      if (data.availableCallTimes?.length) {
-        await saveAvailability(effectiveUser.uid, data.availableCallTimes)
+      // availability
+      if (p.availableCallTimes?.length) {
+        await saveAvailability(effectiveUser.uid, p.availableCallTimes)
       }
 
+      // agreement
+      await setDoc(doc(db, "sellerAgreements", listingRef.id), {
+        listingId: listingRef.id,
+        sellerUid: effectiveUser.uid,
+        signedName: agreementName.trim(),
+        agreed: true,
+        agreementVersion: AGREEMENT_VERSION,
+        agreementText: AGREEMENT_TEXT.trim(),
+        signedAt: serverTimestamp(),
+      })
+
       try { localStorage.removeItem(DRAFT_KEY) } catch {}
-      toast({ title: "Listing submitted", description: "We’ll review it and notify you once it’s live." })
-      // singular route
-      useRouter().push(`/listing/${listingRef.id}`)
-      router.push(`/listing/${listingRef.id}`)
+      setShowAgreement(false)
+      toast({ title: "Listing submitted", description: "Thanks! Your Seller Broker Agreement is on file. We’ll review shortly." })
+      router.replace(`/sell/thanks/${listingRef.id}`)
     } catch (error: any) {
       console.error("Failed to create listing:", error)
       toast({
@@ -357,7 +446,7 @@ export default function CreateListingPage() {
           </span>
           <span className="text-sm text-muted-foreground">{Math.round(progress)}% complete</span>
         </div>
-        <Progress value={progress} className="mb-4" />
+        <Progress value={progress} aria-label="Form completion progress" className="mb-4" />
         <div className="flex justify-between text-sm">
           {steps.map((step) => (
             <div
@@ -377,8 +466,8 @@ export default function CreateListingPage() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit(onSubmit)}>
-        {/* Step 1: Basic Information */}
+      <form onSubmit={handleSubmit(onSubmit, onInvalid)}>
+        {/* Step 1 */}
         {currentStep === 1 && (
           <Card>
             <CardHeader>
@@ -394,7 +483,7 @@ export default function CreateListingPage() {
                   {...register("title")}
                   className={errors.title ? "border-destructive" : ""}
                 />
-                {errors.title && <p className="text-sm text-destructive">{errors.title.message}</p>}
+                {errors.title && <p className="text-sm text-destructive">{errors.title.message as string}</p>}
               </div>
 
               <div className="space-y-2">
@@ -406,7 +495,7 @@ export default function CreateListingPage() {
                   {...register("summary")}
                   className={errors.summary ? "border-destructive" : ""}
                 />
-                {errors.summary && <p className="text-sm text-destructive">{errors.summary.message}</p>}
+                {errors.summary && <p className="text-sm text-destructive">{errors.summary.message as string}</p>}
                 <p className="text-sm text-muted-foreground">
                   {watchedValues.summary?.length || 0} characters (minimum 50 required)
                 </p>
@@ -419,7 +508,10 @@ export default function CreateListingPage() {
                     name="category"
                     control={control}
                     render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
+                      <Select
+                        value={(field.value ?? "") as string}
+                        onValueChange={(v) => field.onChange(v as CreateListing["category"])}
+                      >
                         <SelectTrigger className={errors.category ? "border-destructive" : ""}>
                           <SelectValue placeholder="Select category" />
                         </SelectTrigger>
@@ -433,7 +525,7 @@ export default function CreateListingPage() {
                       </Select>
                     )}
                   />
-                  {errors.category && <p className="text-sm text-destructive">{errors.category.message}</p>}
+                  {errors.category && <p className="text-sm text-destructive">{errors.category.message as string}</p>}
                 </div>
 
                 <div className="space-y-2">
@@ -442,7 +534,10 @@ export default function CreateListingPage() {
                     name="monetization"
                     control={control}
                     render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
+                      <Select
+                        value={(field.value ?? "") as string}
+                        onValueChange={(v) => field.onChange(v as CreateListing["monetization"])}
+                      >
                         <SelectTrigger className={errors.monetization ? "border-destructive" : ""}>
                           <SelectValue placeholder="Select monetization" />
                         </SelectTrigger>
@@ -456,14 +551,14 @@ export default function CreateListingPage() {
                       </Select>
                     )}
                   />
-                  {errors.monetization && <p className="text-sm text-destructive">{errors.monetization.message}</p>}
+                  {errors.monetization && <p className="text-sm text-destructive">{errors.monetization.message as string}</p>}
                 </div>
               </div>
             </CardContent>
           </Card>
         )}
 
-        {/* Step 2: Financial Details */}
+        {/* Step 2 */}
         {currentStep === 2 && (
           <Card>
             <CardHeader>
@@ -483,60 +578,85 @@ export default function CreateListingPage() {
                   <Label htmlFor="askingPrice">Asking Price ($) *</Label>
                   <Input
                     id="askingPrice"
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9,]*"
                     placeholder="450000"
-                    {...register("askingPrice", { valueAsNumber: true })}
+                    {...register("askingPrice", {
+                      setValueAs: (v) =>
+                        v === "" ? undefined : Number(String(v).replace(/[,$\s]/g, "")),
+                    })}
                     className={errors.askingPrice ? "border-destructive" : ""}
                   />
-                  {errors.askingPrice && <p className="text-sm text-destructive">{errors.askingPrice.message}</p>}
+                  {errors.askingPrice && <p className="text-sm text-destructive">{errors.askingPrice.message as string}</p>}
                 </div>
 
                 <div className="space-y-2">
                   <Label htmlFor="revenue">Annual Revenue ($) *</Label>
                   <Input
                     id="revenue"
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9,]*"
                     placeholder="180000"
-                    {...register("revenue", { valueAsNumber: true })}
+                    {...register("revenue", {
+                      setValueAs: (v) =>
+                        v === "" ? undefined : Number(String(v).replace(/[,$\s]/g, "")),
+                    })}
                     className={errors.revenue ? "border-destructive" : ""}
                   />
-                  {errors.revenue && <p className="text-sm text-destructive">{errors.revenue.message}</p>}
+                  {errors.revenue && <p className="text-sm text-destructive">{errors.revenue.message as string}</p>}
                 </div>
 
                 <div className="space-y-2">
                   <Label htmlFor="profit">Annual Profit ($) *</Label>
                   <Input
                     id="profit"
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9,]*"
                     placeholder="108000"
-                    {...register("profit", { valueAsNumber: true })}
+                    {...register("profit", {
+                      setValueAs: (v) =>
+                        v === "" ? undefined : Number(String(v).replace(/[,$\s]/g, "")),
+                    })}
                     className={errors.profit ? "border-destructive" : ""}
                   />
-                  {errors.profit && <p className="text-sm text-destructive">{errors.profit.message}</p>}
+                  {errors.profit && <p className="text-sm text-destructive">{errors.profit.message as string}</p>}
                 </div>
 
                 <div className="space-y-2">
                   <Label htmlFor="trailing12">Trailing 12 Months Revenue ($) *</Label>
                   <Input
                     id="trailing12"
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9,]*"
                     placeholder="180000"
-                    {...register("trailing12", { valueAsNumber: true })}
+                    {...register("trailing12", {
+                      setValueAs: (v) =>
+                        v === "" ? undefined : Number(String(v).replace(/[,$\s]/g, "")),
+                    })}
                     className={errors.trailing12 ? "border-destructive" : ""}
                   />
-                  {errors.trailing12 && <p className="text-sm text-destructive">{errors.trailing12.message}</p>}
+                  {errors.trailing12 && <p className="text-sm text-destructive">{errors.trailing12.message as string}</p>}
                 </div>
 
                 <div className="space-y-2">
                   <Label htmlFor="traffic">Monthly Traffic *</Label>
                   <Input
                     id="traffic"
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9,]*"
                     placeholder="25000"
-                    {...register("traffic", { valueAsNumber: true })}
+                    {...register("traffic", {
+                      setValueAs: (v) =>
+                        v === "" ? undefined : Number(String(v).replace(/[,$\s]/g, "")),
+                    })}
                     className={errors.traffic ? "border-destructive" : ""}
                   />
-                  {errors.traffic && <p className="text-sm text-destructive">{errors.traffic.message}</p>}
+                  {errors.traffic && <p className="text-sm text-destructive">{errors.traffic.message as string}</p>}
                 </div>
               </div>
 
@@ -544,7 +664,11 @@ export default function CreateListingPage() {
                 <Alert>
                   <Info className="h-4 w-4" />
                   <AlertDescription>
-                    Revenue Multiple: {((watchedValues.askingPrice || 0) / (watchedValues.revenue || 1)).toFixed(1)}x
+                    Revenue Multiple: {(() => {
+                      const ap = parseNumLoose(watchedValues.askingPrice) ?? 0
+                      const rev = parseNumLoose(watchedValues.revenue) ?? 1
+                      return (ap / rev).toFixed(1)
+                    })()}x
                   </AlertDescription>
                 </Alert>
               )}
@@ -552,7 +676,7 @@ export default function CreateListingPage() {
           </Card>
         )}
 
-        {/* Step 3: Technical Information */}
+        {/* Step 3 */}
         {currentStep === 3 && (
           <Card>
             <CardHeader>
@@ -574,15 +698,21 @@ export default function CreateListingPage() {
                       }
                     }}
                   />
-                  <Button type="button" variant="outline" onClick={() => addTechStack(techStackInput)} className="bg-transparent">
-                    <Plus className="h-4 w-4" />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => addTechStack(techStackInput)}
+                    className="bg-transparent"
+                    aria-label="Add technology"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden />
                   </Button>
                 </div>
 
                 <div className="space-y-2">
                   <p className="text-sm text-muted-foreground">Common technologies:</p>
                   <div className="flex flex-wrap gap-2">
-                    {commonTechStack.map((tech) => (
+                    {commonTechStack.map((tech: string) => (
                       <Button
                         key={tech}
                         type="button"
@@ -591,6 +721,7 @@ export default function CreateListingPage() {
                         onClick={() => addTechStack(tech)}
                         disabled={techStack.includes(tech)}
                         className="bg-transparent"
+                        aria-label={`Add ${tech}`}
                       >
                         {tech}
                       </Button>
@@ -602,25 +733,28 @@ export default function CreateListingPage() {
                   <div className="space-y-2">
                     <p className="text-sm font-medium">Selected technologies:</p>
                     <div className="flex flex-wrap gap-2">
-                      {techStack.map((tech) => (
+                      {techStack.map((tech: string) => (
                         <Badge key={tech} variant="secondary" className="flex items-center gap-1">
                           {tech}
-                          <button type="button" onClick={() => removeTechStack(tech)} className="ml-1 hover:text-destructive">
-                            <X className="h-3 w-3" />
+                          <button
+                            type="button"
+                            onClick={() => removeTechStack(tech)}
+                            className="ml-1 hover:text-destructive"
+                            aria-label={`Remove ${tech}`}
+                          >
+                            <X className="h-3 w-3" aria-hidden />
                           </button>
                         </Badge>
                       ))}
                     </div>
                   </div>
                 )}
-
-                {errors.techStack && <p className="text-sm text-destructive">{errors.techStack.message}</p>}
               </div>
             </CardContent>
           </Card>
         )}
 
-        {/* Step 4: Availability & Scheduling */}
+        {/* Step 4 */}
         {currentStep === 4 && (
           <Card>
             <CardHeader>
@@ -638,8 +772,8 @@ export default function CreateListingPage() {
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <Label className="text-base font-medium">Available Call Times</Label>
-                  <Button type="button" variant="outline" onClick={addCallTime} size="sm">
-                    <Plus className="h-4 w-4 mr-2" />
+                  <Button type="button" variant="outline" onClick={addCallTime} size="sm" aria-label="Add time slot">
+                    <Plus className="h-4 w-4 mr-2" aria-hidden />
                     Add Time Slot
                   </Button>
                 </div>
@@ -660,7 +794,10 @@ export default function CreateListingPage() {
                         name={`availableCallTimes.${index}.day`}
                         control={control}
                         render={({ field }) => (
-                          <Select value={field.value} onValueChange={field.onChange}>
+                          <Select
+                            value={(field.value ?? "") as string}
+                            onValueChange={(v) => field.onChange(v)}
+                          >
                             <SelectTrigger>
                               <SelectValue placeholder="Select day" />
                             </SelectTrigger>
@@ -682,12 +819,15 @@ export default function CreateListingPage() {
                         name={`availableCallTimes.${index}.time`}
                         control={control}
                         render={({ field }) => (
-                          <Select value={field.value} onValueChange={field.onChange}>
+                          <Select
+                            value={(field.value ?? "") as string}
+                            onValueChange={(v) => field.onChange(v)}
+                          >
                             <SelectTrigger>
                               <SelectValue placeholder="Select time" />
                             </SelectTrigger>
                             <SelectContent>
-                              {timeSlots.map((time) => (
+                              {timeSlots.map((time: string) => (
                                 <SelectItem key={time} value={time}>
                                   {time}
                                 </SelectItem>
@@ -704,9 +844,12 @@ export default function CreateListingPage() {
                         name={`availableCallTimes.${index}.timezone`}
                         control={control}
                         render={({ field }) => (
-                          <Select value={field.value} onValueChange={field.onChange}>
+                          <Select
+                            value={(field.value ?? "") as string}
+                            onValueChange={(v) => field.onChange(v)}
+                          >
                             <SelectTrigger>
-                              <SelectValue />
+                              <SelectValue placeholder="TZ" />
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="EST">EST</SelectItem>
@@ -720,28 +863,24 @@ export default function CreateListingPage() {
                       />
                     </div>
 
-                    <Button type="button" variant="outline" size="sm" onClick={() => removeCallTime(index)} className="bg-transparent">
-                      <X className="h-4 w-4" />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => removeCallTime(index)}
+                      className="bg-transparent"
+                      aria-label="Remove time slot"
+                    >
+                      <X className="h-4 w-4" aria-hidden />
                     </Button>
                   </div>
                 ))}
-
-                {callTimeFields.length > 0 && (
-                  <div className="bg-muted/50 p-3 rounded-lg text-sm">
-                    <p className="font-medium mb-1">Call Guidelines:</p>
-                    <ul className="text-muted-foreground space-y-1">
-                      <li>• Calls are typically 30 minutes long</li>
-                      <li>• Buyers will receive a calendar invite with video call details</li>
-                      <li>• You can reschedule if needed by contacting the buyer</li>
-                    </ul>
-                  </div>
-                )}
               </div>
             </CardContent>
           </Card>
         )}
 
-        {/* Step 5: Confidential Details */}
+        {/* Step 5 */}
         {currentStep === 5 && (
           <Card>
             <CardHeader>
@@ -785,7 +924,7 @@ export default function CreateListingPage() {
           </Card>
         )}
 
-        {/* Step 6: Review & Submit */}
+        {/* Step 6 */}
         {currentStep === 6 && (
           <Card>
             <CardHeader>
@@ -810,15 +949,15 @@ export default function CreateListingPage() {
 
                 <div>
                   <h3 className="font-semibold mb-2">Financial Details</h3>
-                  <p><strong>Asking Price:</strong> ${watchedValues.askingPrice?.toLocaleString()}</p>
-                  <p><strong>Annual Revenue:</strong> ${watchedValues.revenue?.toLocaleString()}</p>
-                  <p><strong>Annual Profit:</strong> ${watchedValues.profit?.toLocaleString()}</p>
+                  <p><strong>Asking Price:</strong> ${String(watchedValues.askingPrice ?? "")}</p>
+                  <p><strong>Annual Revenue:</strong> ${String(watchedValues.revenue ?? "")}</p>
+                  <p><strong>Annual Profit:</strong> ${String(watchedValues.profit ?? "")}</p>
                 </div>
 
                 <div>
                   <h3 className="font-semibold mb-2">Technology Stack</h3>
                   <div className="flex flex-wrap gap-2">
-                    {(watchedValues.techStack ?? []).map((tech) => (
+                    {(watchedValues.techStack ?? []).map((tech: string) => (
                       <Badge key={tech} variant="outline">{tech}</Badge>
                     ))}
                   </div>
@@ -828,11 +967,13 @@ export default function CreateListingPage() {
                   <div>
                     <h3 className="font-semibold mb-2">Availability</h3>
                     <div className="space-y-1">
-                      {watchedValues.availableCallTimes.map((slot, i) => (
-                        <p key={i} className="text-sm">
-                          <strong>{slot.day}:</strong> {slot.time} {slot.timezone}
-                        </p>
-                      ))}
+                      {watchedValues.availableCallTimes.map(
+                        (slot: { day: string; time: string; timezone: string }, i: number) => (
+                          <p key={`${slot.day}-${slot.time}-${i}`} className="text-sm">
+                            <strong>{slot.day}:</strong> {slot.time} {slot.timezone}
+                          </p>
+                        )
+                      )}
                     </div>
                   </div>
                 ) : null}
@@ -860,6 +1001,54 @@ export default function CreateListingPage() {
           )}
         </div>
       </form>
+
+      {/* Agreement Modal */}
+      <Dialog open={showAgreement} onOpenChange={(o) => !isSubmitting && setShowAgreement(o)}>
+        <DialogContent className="sm:max-w-xl md:max-w-2xl p-0 overflow-hidden">
+          {/* Header */}
+          <DialogHeader className="px-6 pt-5">
+            <DialogTitle>Kaploosh – Seller Broker Agreement</DialogTitle>
+          </DialogHeader>
+
+          {/* Scrollable body */}
+          <div className="px-6 pb-4 space-y-4">
+            <div className="max-h-[60vh] overflow-y-auto rounded-md border bg-muted/30 p-3 text-sm whitespace-pre-line">
+              {AGREEMENT_TEXT}
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-center space-x-2">
+                <Checkbox
+                  id="agree"
+                  checked={agreementChecked}
+                  onCheckedChange={(v) => setAgreementChecked(Boolean(v))}
+                />
+                <Label htmlFor="agree">I agree to the Seller Broker Agreement</Label>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="signName">Type your full legal name to sign</Label>
+                <Input
+                  id="signName"
+                  placeholder="Full legal name"
+                  value={agreementName}
+                  onChange={(e) => setAgreementName(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Sticky footer with actions */}
+          <DialogFooter className="sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t bg-background p-4">
+            <Button variant="outline" onClick={() => setShowAgreement(false)} disabled={isSubmitting}>
+              Cancel
+            </Button>
+            <Button onClick={onConfirmSign} disabled={isSubmitting || !agreementChecked || !agreementName.trim()}>
+              {isSubmitting ? "Submitting..." : "Sign & Submit"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

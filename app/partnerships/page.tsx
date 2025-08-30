@@ -27,7 +27,7 @@ const PARTNERS: Partner[] = [
     description:
       "Fast, simple cloud for startups and SMBs—Droplets, Spaces, and managed databases to power your acquisitions.",
     badge: "Official Partner",
-    logoSrc: "/partners/digitalocean.svg",
+    logoSrc: "/digitalocean.png",
   },
   // Add more partners here later 👆
 ]

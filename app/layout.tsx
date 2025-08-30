@@ -1,3 +1,4 @@
+// app/layout.tsx
 import type React from "react"
 import type { Metadata } from "next"
 import { GeistSans } from "geist/font/sans"
@@ -15,7 +16,8 @@ export const metadata: Metadata = {
   description:
     "The premier marketplace for buying and selling profitable online businesses. Discover verified listings, secure transactions, and expert valuations.",
   generator: "Kaploosh",
-  keywords: "online business, marketplace, buy business, sell business, website valuation, digital assets",
+  keywords:
+    "online business, marketplace, buy business, sell business, website valuation, digital assets",
   authors: [{ name: "Kaploosh" }],
   icons: {
     icon: "/favicon.png",
@@ -24,14 +26,16 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "Kaploosh - Buy & Sell Online Businesses",
-    description: "The premier marketplace for buying and selling profitable online businesses at an affordable price.",
+    description:
+      "The premier marketplace for buying and selling profitable online businesses at an affordable price.",
     type: "website",
     locale: "en_US",
   },
   twitter: {
     card: "summary_large_image",
     title: "Kaploosh - Buy & Sell Online Businesses",
-    description: "The premier marketplace for buying and selling profitable online businesses.",
+    description:
+      "The premier marketplace for buying and selling profitable online businesses.",
   },
 }
 
@@ -39,14 +43,21 @@ const GA_ID = process.env.NEXT_PUBLIC_GA_ID
 
 export default function RootLayout({
   children,
-}: Readonly<{
+}: {
   children: React.ReactNode
-}>) {
+}) {
   const isProd = process.env.NODE_ENV === "production"
 
   return (
-    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
-      <body className="min-h-screen flex flex-col font-sans antialiased">
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${GeistSans.variable} ${GeistMono.variable}`}
+    >
+      <body
+        suppressHydrationWarning
+        className="min-h-screen flex flex-col font-sans antialiased"
+      >
         <AuthProvider>
           <Navbar />
           <main className="flex-1">{children}</main>
@@ -54,7 +65,7 @@ export default function RootLayout({
           <Toaster />
         </AuthProvider>
 
-        {/* --- Google Analytics --- */}
+        {/* Google Analytics (client-only) */}
         {isProd && GA_ID ? (
           <>
             <Script

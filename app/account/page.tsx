@@ -1,32 +1,22 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Switch } from "@/components/ui/switch"
-import { Separator } from "@/components/ui/separator"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { User, Bell, Shield, CreditCard, ArrowLeft } from "lucide-react"
+import { User, Shield, CreditCard, ArrowLeft } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { formatDate } from "@/lib/utils"
 
-import { getAuthInstance, getDb } from "@/lib/firebase"
+import { auth, db } from "@/lib/firebase"
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from "firebase/firestore"
 import { updateProfile } from "firebase/auth"
-
-type NotificationPrefs = {
-  emailMessages: boolean
-  emailOffers: boolean
-  emailMarketing: boolean
-  pushMessages: boolean
-  pushOffers: boolean
-}
 
 type UserDoc = {
   uid: string
@@ -35,25 +25,20 @@ type UserDoc = {
   role?: "buyer" | "seller" | "admin"
   createdAt?: any
   updatedAt?: any
-  // profile
   phone?: string
   company?: string
   bio?: string
   website?: string
-  // prefs
-  notificationPrefs?: NotificationPrefs
 }
 
-// Remove any undefined fields before writing to Firestore
 function clean<T extends Record<string, any>>(obj: T): T {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as T
 }
 
+const BIO_MAX = 280
+
 export default function AccountPage() {
   const { toast } = useToast()
-  const auth = useMemo(() => getAuthInstance(), [])
-  const db = useMemo(() => getDb(), [])
-
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [userDoc, setUserDoc] = useState<UserDoc | null>(null)
@@ -65,13 +50,6 @@ export default function AccountPage() {
     company: "",
     bio: "",
     website: "",
-  })
-  const [notifications, setNotifications] = useState<NotificationPrefs>({
-    emailMessages: true,
-    emailOffers: true,
-    emailMarketing: false,
-    pushMessages: true,
-    pushOffers: false,
   })
 
   useEffect(() => {
@@ -93,13 +71,6 @@ export default function AccountPage() {
             role: "buyer",
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-            notificationPrefs: {
-              emailMessages: true,
-              emailOffers: true,
-              emailMarketing: false,
-              pushMessages: true,
-              pushOffers: false,
-            },
           }
           await setDoc(uref, clean(fresh))
           setUserDoc({ ...fresh, createdAt: new Date(), updatedAt: new Date() } as any)
@@ -111,7 +82,6 @@ export default function AccountPage() {
             bio: "",
             website: "",
           })
-          setNotifications(fresh.notificationPrefs!)
         } else {
           const data = snap.data() as UserDoc
           setUserDoc({ ...data, uid: u.uid })
@@ -120,15 +90,8 @@ export default function AccountPage() {
             email: data.email || u.email || "",
             phone: data.phone || "",
             company: data.company || "",
-            bio: data.bio || "",
+            bio: (data.bio || "").slice(0, BIO_MAX),
             website: data.website || "",
-          })
-          setNotifications({
-            emailMessages: data.notificationPrefs?.emailMessages ?? true,
-            emailOffers: data.notificationPrefs?.emailOffers ?? true,
-            emailMarketing: data.notificationPrefs?.emailMarketing ?? false,
-            pushMessages: data.notificationPrefs?.pushMessages ?? true,
-            pushOffers: data.notificationPrefs?.pushOffers ?? false,
           })
         }
       } finally {
@@ -136,12 +99,19 @@ export default function AccountPage() {
       }
     })
     return () => unsub()
-  }, [auth, db])
+  }, [])
 
   const handleProfileSave = async () => {
     if (!userDoc) return
     setSaving(true)
     try {
+      // tiny sanitizers
+      const website = profileData.website?.trim()
+      const normalizedWebsite =
+        website && !/^https?:\/\//i.test(website) ? `https://${website}` : website
+      const phone = profileData.phone?.trim()
+      const bio = (profileData.bio || "").slice(0, BIO_MAX)
+
       // keep Auth displayName in sync
       const auser = auth.currentUser
       if (auser && auser.displayName !== profileData.displayName) {
@@ -150,34 +120,20 @@ export default function AccountPage() {
 
       await updateDoc(doc(db, "users", userDoc.uid), clean({
         displayName: profileData.displayName,
-        email: profileData.email, // note: does not change Auth email
-        phone: profileData.phone,
-        company: profileData.company,
-        bio: profileData.bio,
-        website: profileData.website,
+        email: profileData.email, // contact email only
+        phone,
+        company: profileData.company?.trim(),
+        bio,
+        website: normalizedWebsite,
         updatedAt: serverTimestamp(),
       }))
 
-      setUserDoc((prev) => prev ? { ...prev, ...profileData, updatedAt: new Date() } : prev)
-      toast({ title: "Profile Updated", description: "Your profile information has been saved." })
+      setUserDoc((prev) =>
+        prev ? { ...prev, ...profileData, bio, website: normalizedWebsite, updatedAt: new Date() } : prev
+      )
+      toast({ title: "Saved", description: "Profile updated successfully." })
     } catch (err: any) {
       toast({ title: "Error", description: err?.message || "Failed to update profile.", variant: "destructive" })
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleNotificationsSave = async () => {
-    if (!userDoc) return
-    setSaving(true)
-    try {
-      await updateDoc(doc(db, "users", userDoc.uid), {
-        notificationPrefs: notifications,
-        updatedAt: serverTimestamp(),
-      })
-      toast({ title: "Preferences Updated", description: "Notification preferences saved." })
-    } catch (err: any) {
-      toast({ title: "Error", description: err?.message || "Could not save preferences.", variant: "destructive" })
     } finally {
       setSaving(false)
     }
@@ -210,7 +166,7 @@ export default function AccountPage() {
         </Button>
         <div>
           <h1 className="text-3xl font-bold">Account Settings</h1>
-          <p className="text-muted-foreground">Manage your profile and preferences</p>
+          <p className="text-muted-foreground">Manage your profile</p>
         </div>
       </div>
 
@@ -220,7 +176,6 @@ export default function AccountPage() {
           <Card>
             <CardContent className="pt-6 text-center">
               <Avatar className="h-20 w-20 mx-auto mb-4">
-                {/* no image; just initials */}
                 <AvatarFallback className="text-lg">
                   {(userDoc.displayName || userDoc.email || "U").charAt(0).toUpperCase()}
                 </AvatarFallback>
@@ -236,17 +191,15 @@ export default function AccountPage() {
           </Card>
         </div>
 
-        {/* Settings Tabs */}
+        {/* Tabs (Notifications removed) */}
         <div className="lg:col-span-3">
           <Tabs defaultValue="profile" className="space-y-6">
-            <TabsList className="grid w-full grid-cols-4">
+            <TabsList className="grid w-full grid-cols-3">
               <TabsTrigger value="profile">Profile</TabsTrigger>
-              <TabsTrigger value="notifications">Notifications</TabsTrigger>
               <TabsTrigger value="security">Security</TabsTrigger>
               <TabsTrigger value="billing">Billing</TabsTrigger>
             </TabsList>
 
-            {/* Profile Tab */}
             <TabsContent value="profile">
               <Card>
                 <CardHeader>
@@ -304,18 +257,26 @@ export default function AccountPage() {
                       id="website"
                       value={profileData.website}
                       onChange={(e) => setProfileData((p) => ({ ...p, website: e.target.value }))}
+                      placeholder="https://yourdomain.com"
                     />
                   </div>
 
                   <div>
-                    <Label htmlFor="bio">Bio</Label>
+                    <Label htmlFor="bio">Bio <span className="text-xs text-muted-foreground">(max {BIO_MAX} chars)</span></Label>
                     <Textarea
                       id="bio"
-                      placeholder="Tell others about yourself and your experience..."
+                      placeholder="Tell others about yourself…"
                       value={profileData.bio}
-                      onChange={(e) => setProfileData((p) => ({ ...p, bio: e.target.value }))}
+                      onChange={(e) => {
+                        const v = e.target.value.slice(0, BIO_MAX)
+                        setProfileData((p) => ({ ...p, bio: v }))
+                      }}
                       rows={4}
+                      maxLength={BIO_MAX}
                     />
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {profileData.bio.length}/{BIO_MAX}
+                    </p>
                   </div>
 
                   <Button onClick={handleProfileSave} disabled={saving}>
@@ -325,68 +286,6 @@ export default function AccountPage() {
               </Card>
             </TabsContent>
 
-            {/* Notifications Tab */}
-            <TabsContent value="notifications">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Bell className="h-5 w-5" />
-                    Notification Preferences
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-6">
-                  <div>
-                    <h4 className="font-medium mb-4">Email Notifications</h4>
-                    <div className="space-y-4">
-                      <RowSwitch
-                        title="New Messages"
-                        desc="Get notified when you receive new messages"
-                        checked={notifications.emailMessages}
-                        onChange={(checked) => setNotifications((p) => ({ ...p, emailMessages: checked }))}
-                      />
-                      <RowSwitch
-                        title="New Offers"
-                        desc="Get notified about offers on your listings"
-                        checked={notifications.emailOffers}
-                        onChange={(checked) => setNotifications((p) => ({ ...p, emailOffers: checked }))}
-                      />
-                      <RowSwitch
-                        title="Marketing Updates"
-                        desc="Receive updates about new features and tips"
-                        checked={notifications.emailMarketing}
-                        onChange={(checked) => setNotifications((p) => ({ ...p, emailMarketing: checked }))}
-                      />
-                    </div>
-                  </div>
-
-                  <Separator />
-
-                  <div>
-                    <h4 className="font-medium mb-4">Push Notifications</h4>
-                    <div className="space-y-4">
-                      <RowSwitch
-                        title="Messages"
-                        desc="Push notifications for new messages"
-                        checked={notifications.pushMessages}
-                        onChange={(checked) => setNotifications((p) => ({ ...p, pushMessages: checked }))}
-                      />
-                      <RowSwitch
-                        title="Offers"
-                        desc="Push notifications for new offers"
-                        checked={notifications.pushOffers}
-                        onChange={(checked) => setNotifications((p) => ({ ...p, pushOffers: checked }))}
-                      />
-                    </div>
-                  </div>
-
-                  <Button onClick={handleNotificationsSave} disabled={saving}>
-                    {saving ? "Saving..." : "Save Preferences"}
-                  </Button>
-                </CardContent>
-              </Card>
-            </TabsContent>
-
-            {/* Security & Billing placeholders remain unchanged */}
             <TabsContent value="security">
               <Card>
                 <CardHeader>
@@ -395,9 +294,9 @@ export default function AccountPage() {
                     Security Settings
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-6">
+                <CardContent>
                   <p className="text-sm text-muted-foreground">
-                    Password & 2FA flows typically require secure re-auth; we’ll wire these later.
+                    Password & 2FA settings coming soon.
                   </p>
                 </CardContent>
               </Card>
@@ -411,7 +310,7 @@ export default function AccountPage() {
                     Billing & Payments
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-6">
+                <CardContent>
                   <p className="text-sm text-muted-foreground">No transactions yet</p>
                 </CardContent>
               </Card>
@@ -419,28 +318,6 @@ export default function AccountPage() {
           </Tabs>
         </div>
       </div>
-    </div>
-  )
-}
-
-function RowSwitch({
-  title,
-  desc,
-  checked,
-  onChange,
-}: {
-  title: string
-  desc: string
-  checked: boolean
-  onChange: (c: boolean) => void
-}) {
-  return (
-    <div className="flex items-center justify-between">
-      <div>
-        <p className="font-medium">{title}</p>
-        <p className="text-sm text-muted-foreground">{desc}</p>
-      </div>
-      <Switch checked={checked} onCheckedChange={onChange} />
     </div>
   )
 }

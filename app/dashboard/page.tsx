@@ -19,7 +19,9 @@ import {
 } from "lucide-react"
 import { formatCurrency, formatNumber, formatDate } from "@/lib/utils"
 
-import { getAuthInstance, getDb } from "@/lib/firebase"
+// 🔧 Use your existing singletons from lib/firebase
+import { auth, db } from "@/lib/firebase"
+
 import {
   collection,
   getDocs,
@@ -28,6 +30,7 @@ import {
   query,
   Timestamp,
   where,
+  type Firestore,
 } from "firebase/firestore"
 
 type DbListing = {
@@ -49,15 +52,14 @@ type DbConversation = {
   updatedAt?: Timestamp | Date | string
   lastMessage?: { content?: string }
   listing?: { title?: string; id?: string }
-  // for avatar/name we’ll derive from the “other” user if you later store it
 }
 
 export default function DashboardPage() {
-  const auth = useMemo(() => getAuthInstance(), [])
-  const db = useMemo(() => getDb(), [])
+  // ❌ removed useMemo(() => getAuthInstance())
+  // ❌ removed useMemo(() => getDb())
 
   const [user, setUser] = useState<{ uid: string; displayName: string | null; email: string | null } | null>(null)
-  const [role, setRole] = useState<"seller" | "buyer" | "admin">("buyer") // if you store roles in a user doc, fetch it & update
+  const [role, setRole] = useState<"seller" | "buyer" | "admin">("buyer")
   const [listings, setListings] = useState<DbListing[]>([])
   const [conversations, setConversations] = useState<DbConversation[]>([])
   const [loading, setLoading] = useState(true)
@@ -70,7 +72,7 @@ export default function DashboardPage() {
     return { totalListings, totalViews, totalRevenue, activeConversations }
   }, [listings, conversations])
 
-  // Auth state
+  // Auth state (now using the real auth singleton)
   useEffect(() => {
     const unsub = auth.onAuthStateChanged(async (u) => {
       if (!u) {
@@ -81,17 +83,18 @@ export default function DashboardPage() {
         return
       }
       setUser({ uid: u.uid, displayName: u.displayName, email: u.email })
-      // If you keep a user profile doc with a role, read it here and call setRole(...)
-      // For now default: buyer; if they have listings we’ll effectively show seller widgets.
       setLoading(true)
       try {
-        await Promise.all([fetchListings(db, u.uid, setListings), fetchConversations(db, u.uid, setConversations)])
+        await Promise.all([
+          fetchListings(db, u.uid, setListings),
+          fetchConversations(db, u.uid, setConversations),
+        ])
       } finally {
         setLoading(false)
       }
     })
     return () => unsub()
-  }, [auth, db])
+  }, [])
 
   if (!user || loading) {
     return (
@@ -108,7 +111,6 @@ export default function DashboardPage() {
     )
   }
 
-  // Treat user as seller if they have listings (until you wire a real role)
   const effectiveRole: "seller" | "buyer" | "admin" = listings.length > 0 ? "seller" : role
 
   return (
@@ -168,7 +170,7 @@ export default function DashboardPage() {
               <Eye className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{formatNumber(stats.totalViews)}</div>
+              <div className="text-2xl font-bold">{"0"}</div>
               <p className="text-xs text-muted-foreground">Monthly traffic across listings</p>
             </CardContent>
           </Card>
@@ -195,7 +197,7 @@ export default function DashboardPage() {
           <TabsTrigger value="analytics">Analytics</TabsTrigger>
         </TabsList>
 
-        {/* My Listings */}
+        {/* Listings */}
         {effectiveRole === "seller" && (
           <TabsContent value="listings" className="space-y-6">
             <div className="flex items-center justify-between">
@@ -307,7 +309,6 @@ export default function DashboardPage() {
 
           <div className="space-y-4">
             {conversations.slice(0, 3).map((c) => {
-              // You can hydrate “other participant” details from a users collection if you keep it.
               const updated =
                 c.updatedAt instanceof Timestamp
                   ? c.updatedAt.toDate()
@@ -376,26 +377,24 @@ export default function DashboardPage() {
 /* ---------------- helpers ---------------- */
 
 async function fetchListings(
-  db: ReturnType<typeof getDb>,
+  db: Firestore,
   uid: string,
   setListings: (rows: DbListing[]) => void
 ) {
   const ref = collection(db, "listings")
-  // Prefer sellerUid
   const q1 = query(ref, where("sellerUid", "==", uid), orderBy("createdAt", "desc"), limit(200))
   const snap1 = await getDocs(q1)
   if (!snap1.empty) {
     setListings(snap1.docs.map((d) => ({ id: d.id, ...(d.data() as any) })))
     return
   }
-  // Fallback to ownerId if your earlier data used that
   const q2 = query(ref, where("ownerId", "==", uid), orderBy("createdAt", "desc"), limit(200))
   const snap2 = await getDocs(q2)
   setListings(snap2.docs.map((d) => ({ id: d.id, ...(d.data() as any) })))
 }
 
 async function fetchConversations(
-  db: ReturnType<typeof getDb>,
+  db: Firestore,
   uid: string,
   setConversations: (rows: DbConversation[]) => void
 ) {
@@ -404,8 +403,7 @@ async function fetchConversations(
     const q = query(ref, where("participantIds", "array-contains", uid), orderBy("updatedAt", "desc"), limit(20))
     const snap = await getDocs(q)
     setConversations(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })))
-  } catch (e) {
-    // Collection might not exist yet — ignore
+  } catch {
     setConversations([])
   }
 }
