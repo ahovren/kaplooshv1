@@ -7,6 +7,8 @@ import { Navbar } from "@/components/layout/navbar"
 import { Footer } from "@/components/layout/footer"
 import { Toaster } from "@/components/ui/toaster"
 import { AuthProvider } from "@/lib/auth"
+import Script from "next/script"
+import Analytics from "@/components/Analytics"
 
 export const metadata: Metadata = {
   title: "Kaploosh - Buy & Sell Online Businesses",
@@ -15,9 +17,14 @@ export const metadata: Metadata = {
   generator: "Kaploosh",
   keywords: "online business, marketplace, buy business, sell business, website valuation, digital assets",
   authors: [{ name: "Kaploosh" }],
+  icons: {
+    icon: "/favicon.png",
+    shortcut: "/favicon.png",
+    apple: "/favicon.png",
+  },
   openGraph: {
     title: "Kaploosh - Buy & Sell Online Businesses",
-    description: "The premier marketplace for buying and selling profitable online businesses.",
+    description: "The premier marketplace for buying and selling profitable online businesses at an affordable price.",
     type: "website",
     locale: "en_US",
   },
@@ -28,11 +35,15 @@ export const metadata: Metadata = {
   },
 }
 
+const GA_ID = process.env.NEXT_PUBLIC_GA_ID
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode
 }>) {
+  const isProd = process.env.NODE_ENV === "production"
+
   return (
     <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
       <body className="min-h-screen flex flex-col font-sans antialiased">
@@ -42,6 +53,25 @@ export default function RootLayout({
           <Footer />
           <Toaster />
         </AuthProvider>
+
+        {/* --- Google Analytics --- */}
+        {isProd && GA_ID ? (
+          <>
+            <Script
+              src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`}
+              strategy="afterInteractive"
+            />
+            <Script id="ga-init" strategy="afterInteractive">
+              {`
+                window.dataLayer = window.dataLayer || [];
+                function gtag(){dataLayer.push(arguments);}
+                gtag('js', new Date());
+                gtag('config', '${GA_ID}', { send_page_view: false });
+              `}
+            </Script>
+            <Analytics />
+          </>
+        ) : null}
       </body>
     </html>
   )

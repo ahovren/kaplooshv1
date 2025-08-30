@@ -6,47 +6,64 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { useForm } from "react-hook-form"
-import { zodResolver } from "@hookform/resolvers/zod"
-import { z } from "zod"
 import Link from "next/link"
 import { useState } from "react"
 import { Eye, EyeOff, Mail } from "lucide-react"
+import { useForm } from "react-hook-form"
+import { z } from "zod"
+import { zodResolver } from "@hookform/resolvers/zod"
+import { useRouter, useSearchParams } from "next/navigation"
+import { getFirebase } from "@/lib/firebase"
+import { signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider } from "firebase/auth"
 
 const loginSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
   password: z.string().min(6, "Password must be at least 6 characters"),
 })
-
 type LoginForm = z.infer<typeof loginSchema>
 
 export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const router = useRouter()
+  const search = useSearchParams()
+
+  // ✅ Only use ?next= if it's internal; else fall back to /account
+  const rawNext = search.get("next") || ""
+  const next = rawNext.startsWith("/") ? rawNext : "/account"
 
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<LoginForm>({
-    resolver: zodResolver(loginSchema),
-  })
+  } = useForm<LoginForm>({ resolver: zodResolver(loginSchema) })
 
   const onSubmit = async (data: LoginForm) => {
     setIsLoading(true)
     setError(null)
-
     try {
-      // TODO: Implement Firebase Auth login
-      console.log("Login attempt:", data)
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 1000))
+      const { auth } = getFirebase()
+      await signInWithEmailAndPassword(auth, data.email.trim(), data.password)
+      router.replace(next)
+    } catch (e: any) {
+      setError(e?.message || "Failed to sign in. Please try again.")
+    } finally {
+      setIsLoading(false)
+    }
+  }
 
-      // Redirect to dashboard on success
-      // router.push('/dashboard')
-    } catch (err) {
-      setError("Invalid email or password. Please try again.")
+  const onGoogle = async () => {
+    setIsLoading(true)
+    setError(null)
+    try {
+      const { auth } = getFirebase()
+      const provider = new GoogleAuthProvider()
+      provider.setCustomParameters({ prompt: "select_account" })
+      await signInWithPopup(auth, provider)
+      router.replace(next)
+    } catch (e: any) {
+      setError(e?.message || "Google sign-in failed. Please try again.")
     } finally {
       setIsLoading(false)
     }
@@ -72,9 +89,10 @@ export default function LoginPage() {
               <Input
                 id="email"
                 type="email"
-                placeholder="Enter your email"
+                placeholder="you@example.com"
                 {...register("email")}
                 className={errors.email ? "border-destructive" : ""}
+                autoComplete="email"
               />
               {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
             </div>
@@ -88,13 +106,15 @@ export default function LoginPage() {
                   placeholder="Enter your password"
                   {...register("password")}
                   className={errors.password ? "border-destructive pr-10" : "pr-10"}
+                  autoComplete="current-password"
                 />
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent"
-                  onClick={() => setShowPassword(!showPassword)}
+                  onClick={() => setShowPassword((s) => !s)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </Button>
@@ -103,7 +123,7 @@ export default function LoginPage() {
             </div>
 
             <div className="flex items-center justify-between">
-              <Link href="/auth/forgot" className="text-sm text-blue-600 hover:text-blue-500 transition-colors">
+              <Link href="/auth/reset-password" className="text-sm text-blue-600 hover:text-blue-500 transition-colors">
                 Forgot password?
               </Link>
             </div>
@@ -115,14 +135,23 @@ export default function LoginPage() {
 
           <Separator />
 
-          <Button variant="outline" className="w-full bg-transparent" disabled={isLoading}>
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full bg-transparent"
+            disabled={isLoading}
+            onClick={onGoogle}
+          >
             <Mail className="mr-2 h-4 w-4" />
             Continue with Google
           </Button>
 
           <p className="text-center text-sm text-muted-foreground">
-            Don't have an account?{" "}
-            <Link href="/auth/signup" className="text-blue-600 hover:text-blue-500 transition-colors">
+            Don’t have an account?{" "}
+            <Link
+              href={`/auth/signup${rawNext ? `?next=${encodeURIComponent(rawNext)}` : ""}`}
+              className="text-blue-600 hover:text-blue-500"
+            >
               Sign up
             </Link>
           </p>

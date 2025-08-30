@@ -11,11 +11,11 @@ import { z } from "zod"
 import Link from "next/link"
 import { useState } from "react"
 import { ArrowLeft, Mail } from "lucide-react"
+import { authService } from "@/lib/firebase" // <-- use your service layer
 
 const forgotPasswordSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
 })
-
 type ForgotPasswordForm = z.infer<typeof forgotPasswordSchema>
 
 export default function ForgotPasswordPage() {
@@ -34,16 +34,18 @@ export default function ForgotPasswordPage() {
   const onSubmit = async (data: ForgotPasswordForm) => {
     setIsLoading(true)
     setError(null)
-
     try {
-      // TODO: Implement Firebase Auth password reset
-      console.log("Password reset attempt:", data)
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-
+      // Fire the Firebase password reset. We always show success to avoid user enumeration.
+      await authService.resetPassword(data.email)
       setSuccess(true)
-    } catch (err) {
-      setError("Failed to send reset email. Please try again.")
+    } catch (err: any) {
+      // Friendly messages for common cases; still allow retry UI
+      const code = err?.code as string | undefined
+      let msg = "Failed to send reset email. Please try again."
+      if (code === "auth/invalid-email") msg = "That email looks invalid. Double-check and try again."
+      if (code === "auth/too-many-requests") msg = "Too many attempts. Please wait a bit and try again."
+      if (code === "auth/network-request-failed") msg = "Network error. Check your connection and retry."
+      setError(msg)
     } finally {
       setIsLoading(false)
     }
@@ -57,7 +59,7 @@ export default function ForgotPasswordPage() {
             <Mail className="h-12 w-12 text-blue-600 mx-auto mb-4" />
             <CardTitle className="text-2xl">Check your email</CardTitle>
             <CardDescription>
-              We've sent a password reset link to your email address. Please check your inbox and follow the
+              We&apos;ve sent a password reset link to your email address. Please check your inbox and follow the
               instructions to reset your password.
             </CardDescription>
           </CardHeader>
@@ -69,7 +71,7 @@ export default function ForgotPasswordPage() {
               </Link>
             </Button>
             <p className="text-center text-sm text-muted-foreground">
-              Didn't receive the email? Check your spam folder or{" "}
+              Didn&apos;t receive the email? Check your spam folder or{" "}
               <button
                 onClick={() => setSuccess(false)}
                 className="text-blue-600 hover:text-blue-500 transition-colors underline"
@@ -88,7 +90,7 @@ export default function ForgotPasswordPage() {
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">
           <CardTitle className="text-2xl">Reset your password</CardTitle>
-          <CardDescription>Enter your email address and we'll send you a link to reset your password</CardDescription>
+          <CardDescription>Enter your email address and we&apos;ll send you a link to reset your password</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {error && (
@@ -106,6 +108,7 @@ export default function ForgotPasswordPage() {
                 placeholder="Enter your email"
                 {...register("email")}
                 className={errors.email ? "border-destructive" : ""}
+                autoComplete="email"
               />
               {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
             </div>

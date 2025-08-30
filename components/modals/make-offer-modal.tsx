@@ -17,17 +17,28 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { formatCurrency } from "@/lib/utils"
-import type { Listing } from "@/lib/schemas"
 
 interface MakeOfferModalProps {
-  listing: Listing
+  listing: any
   isOpen: boolean
   onClose: () => void
   isAuthenticated: boolean
   onAuthRequired: () => void
+  /** NEW: parent wires deal creation + routing */
+  onSubmit?: (
+    amount: number,
+    extra?: { contingencies?: string; closingDateTarget?: Date | null; note?: string }
+  ) => Promise<void>
 }
 
-export function MakeOfferModal({ listing, isOpen, onClose, isAuthenticated, onAuthRequired }: MakeOfferModalProps) {
+export function MakeOfferModal({
+  listing,
+  isOpen,
+  onClose,
+  isAuthenticated,
+  onAuthRequired,
+  onSubmit,
+}: MakeOfferModalProps) {
   const [offerAmount, setOfferAmount] = useState("")
   const [message, setMessage] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -41,7 +52,8 @@ export function MakeOfferModal({ listing, isOpen, onClose, isAuthenticated, onAu
       return
     }
 
-    if (!offerAmount || Number.parseFloat(offerAmount) <= 0) {
+    const amountNum = Number.parseFloat(offerAmount)
+    if (!offerAmount || Number.isNaN(amountNum) || amountNum <= 0) {
       toast({
         title: "Invalid offer amount",
         description: "Please enter a valid offer amount.",
@@ -51,23 +63,22 @@ export function MakeOfferModal({ listing, isOpen, onClose, isAuthenticated, onAu
     }
 
     setIsSubmitting(true)
-
     try {
-      // TODO: Implement actual offer submission
-      await new Promise((resolve) => setTimeout(resolve, 1000)) // Simulate API call
+      // call up to parent to create /deals doc + navigate
+      await onSubmit?.(amountNum, { contingencies: "", closingDateTarget: null, note: message })
 
       toast({
-        title: "Offer submitted successfully!",
-        description: "The seller will be notified of your offer.",
+        title: "Offer submitted!",
+        description: "The seller has been notified of your offer.",
       })
 
       onClose()
       setOfferAmount("")
       setMessage("")
-    } catch (error) {
+    } catch (error: any) {
       toast({
         title: "Failed to submit offer",
-        description: "Please try again later.",
+        description: error?.message ?? "Please try again later.",
         variant: "destructive",
       })
     } finally {
@@ -75,14 +86,16 @@ export function MakeOfferModal({ listing, isOpen, onClose, isAuthenticated, onAu
     }
   }
 
-  const offerPercentage = offerAmount ? ((Number.parseFloat(offerAmount) / listing.askingPrice) * 100).toFixed(1) : "0"
+  const offerPercentage = offerAmount && listing?.askingPrice
+    ? ((Number.parseFloat(offerAmount) / listing.askingPrice) * 100).toFixed(1)
+    : "0"
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Make an Offer</DialogTitle>
-          <DialogDescription>Submit your offer for "{listing.title}"</DialogDescription>
+          <DialogDescription>Submit your offer for "{listing?.title}"</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -111,11 +124,11 @@ export function MakeOfferModal({ listing, isOpen, onClose, isAuthenticated, onAu
           <div className="bg-muted/50 p-3 rounded-lg text-sm">
             <div className="flex justify-between mb-1">
               <span>Asking Price:</span>
-              <span className="font-semibold">{formatCurrency(listing.askingPrice)}</span>
+              <span className="font-semibold">{formatCurrency(listing?.askingPrice ?? 0)}</span>
             </div>
             <div className="flex justify-between">
               <span>Annual Revenue:</span>
-              <span>{formatCurrency(listing.revenue)}</span>
+              <span>{formatCurrency(listing?.revenue ?? 0)}</span>
             </div>
           </div>
 

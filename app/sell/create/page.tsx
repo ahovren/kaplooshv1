@@ -1,6 +1,13 @@
+// app/sell/create/page.tsx
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import Link from "next/link"
+import { useRouter } from "next/navigation"
+import { getFirebase } from "../../../lib/firebase"
+import { createListingSchema, type CreateListing } from "../../../lib/schemas"
+import { useForm, Controller, useFieldArray } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -11,12 +18,22 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Progress } from "@/components/ui/progress"
-import { useForm, Controller, useFieldArray } from "react-hook-form"
-import { zodResolver } from "@hookform/resolvers/zod"
-import { createListingSchema, type CreateListing } from "@/lib/schemas"
 import { ArrowLeft, ArrowRight, Plus, X, Info, Calendar, Clock } from "lucide-react"
-import Link from "next/link"
+import { useToast } from "@/hooks/use-toast"
+import { useAuth } from "@/lib/auth"
 
+// 🔧 new: Firestore client calls
+import {
+  addDoc,
+  collection,
+  doc,
+  serverTimestamp,
+  setDoc,
+} from "firebase/firestore"
+
+// ---------------------------------------------
+// Config / constants
+// ---------------------------------------------
 const steps = [
   { id: 1, title: "Basic Information", description: "Tell us about your business" },
   { id: 2, title: "Financial Details", description: "Revenue, profit, and pricing" },
@@ -50,49 +67,15 @@ const monetizationTypes = [
 ]
 
 const commonTechStack = [
-  "React",
-  "Next.js",
-  "Vue.js",
-  "Angular",
-  "Node.js",
-  "Express",
-  "Django",
-  "Flask",
-  "Ruby on Rails",
-  "Laravel",
-  "WordPress",
-  "Shopify",
-  "PostgreSQL",
-  "MySQL",
-  "MongoDB",
-  "Redis",
-  "AWS",
-  "Google Cloud",
-  "Vercel",
-  "Netlify",
-  "Stripe",
-  "PayPal",
+  "React","Next.js","Vue.js","Angular","Node.js","Express","Django","Flask",
+  "Ruby on Rails","Laravel","WordPress","Shopify","PostgreSQL","MySQL","MongoDB",
+  "Redis","AWS","Google Cloud","Vercel","Netlify","Stripe","PayPal",
 ]
 
 const timeSlots = [
-  "9:00 AM",
-  "9:30 AM",
-  "10:00 AM",
-  "10:30 AM",
-  "11:00 AM",
-  "11:30 AM",
-  "12:00 PM",
-  "12:30 PM",
-  "1:00 PM",
-  "1:30 PM",
-  "2:00 PM",
-  "2:30 PM",
-  "3:00 PM",
-  "3:30 PM",
-  "4:00 PM",
-  "4:30 PM",
-  "5:00 PM",
-  "5:30 PM",
+  "9:00 AM","9:30 AM","10:00 AM","10:30 AM","11:00 AM","11:30 AM",
+  "12:00 PM","12:30 PM","1:00 PM","1:30 PM","2:00 PM","2:30 PM",
+  "3:00 PM","3:30 PM","4:00 PM","4:30 PM","5:00 PM","5:30 PM",
 ]
 
 const daysOfWeek = [
@@ -105,38 +88,144 @@ const daysOfWeek = [
   { value: "sunday", label: "Sunday" },
 ]
 
+// LocalStorage key
+const DRAFT_KEY = "kaploosh.createListingDraft.v1"
+
+// ---------------------------------------------
+// Helpers
+// ---------------------------------------------
+function toCreateListingPayload(data: CreateListing) {
+  return {
+    // Firestore /listings fields (public-ish)
+    title: data.title,
+    description: data.summary,               // map "summary" → "description"
+    category: data.category,
+    monetizationModel: data.monetization,    // rename to final field
+    status: "pending" as const,
+    askingPrice: data.askingPrice,
+    revenue: data.revenue,
+    profit: data.profit,
+    trailing12: data.trailing12,
+    traffic: data.traffic,
+    techStack: data.techStack ?? [],
+    assets: data.assets ?? [],
+    ndaRequired: data.ndaRequired ?? true,
+    // sensitive goes to separate collection
+    sensitive: {
+      domain: data.sensitive?.domain ?? "",
+      repoUrls: data.sensitive?.repoUrls ?? [],
+      analyticsLinks: data.sensitive?.analyticsLinks ?? [],
+      docs: data.sensitive?.docs ?? [],
+    },
+  }
+}
+
+async function saveAvailability(
+  uid: string,
+  slots: Array<{ day: string; time: string; timezone: string }>
+) {
+  // Upsert into sellerSettings/{uid}, keeping any other fields intact
+  const { db } = getFirebase()
+  await setDoc(
+    doc(db, "sellerSettings", uid),
+    { uid, availableCallTimes: slots, updatedAt: serverTimestamp(), createdAt: serverTimestamp() },
+    { merge: true }
+  )
+}
+
+// ---------------------------------------------
+// Component
+// ---------------------------------------------
 export default function CreateListingPage() {
   const [currentStep, setCurrentStep] = useState(1)
   const [techStackInput, setTechStackInput] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
 
+  // auth-ready gate
+  const [authReady, setAuthReady] = useState(false)
+
+  const router = useRouter()
+  const { toast } = useToast()
+  const { user } = useAuth()
+
+  // Watch Firebase auth for initial ready
+  useEffect(() => {
+    const { auth } = getFirebase()
+    const unsub = auth.onAuthStateChanged(() => setAuthReady(true))
+    return () => unsub()
+  }, [])
+
   const {
-    register,
-    handleSubmit,
-    control,
-    watch,
-    setValue,
-    formState: { errors },
-    trigger,
+    register, handleSubmit, control, watch, setValue, reset,
+    formState: { errors }, trigger,
   } = useForm<CreateListing>({
-    resolver: zodResolver(createListingSchema),
+    resolver: zodResolver(createListingSchema) as any,
     defaultValues: {
+      title: "",
+      summary: "",
+      category: undefined as unknown as CreateListing["category"],
+      monetization: undefined as unknown as CreateListing["monetization"],
+      askingPrice: 0,
+      revenue: 0,
+      profit: 0,
+      trailing12: 0,
+      traffic: 0,
       techStack: [],
+      assets: [],
       ndaRequired: true,
       availableCallTimes: [],
+      sensitive: { domain: "", repoUrls: [], analyticsLinks: [], docs: [] },
     },
   })
+
+  // ---------- Load draft on mount ----------
+  const watchedValues = watch()
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY)
+      if (!raw) return
+      const parsed = JSON.parse(raw)
+      reset({
+        title: parsed.title ?? "",
+        summary: parsed.summary ?? "",
+        category: parsed.category,
+        monetization: parsed.monetization,
+        askingPrice: parsed.askingPrice ?? 0,
+        revenue: parsed.revenue ?? 0,
+        profit: parsed.profit ?? 0,
+        trailing12: parsed.trailing12 ?? 0,
+        traffic: parsed.traffic ?? 0,
+        techStack: parsed.techStack ?? [],
+        assets: parsed.assets ?? [],
+        ndaRequired: parsed.ndaRequired ?? true,
+        availableCallTimes: parsed.availableCallTimes ?? [],
+        sensitive: parsed.sensitive ?? { domain: "", repoUrls: [], analyticsLinks: [], docs: [] },
+      })
+      toast({ title: "Draft loaded", description: "We restored your saved draft." })
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // ---------- Debounced autosave ----------
+  const saveTimer = useRef<number | null>(null)
+  useEffect(() => {
+    if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => {
+      try {
+        localStorage.setItem(DRAFT_KEY, JSON.stringify(watchedValues))
+      } catch {}
+    }, 400)
+    return () => {
+      if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    }
+  }, [watchedValues])
 
   const {
     fields: callTimeFields,
     append: appendCallTime,
     remove: removeCallTime,
-  } = useFieldArray({
-    control,
-    name: "availableCallTimes",
-  })
+  } = useFieldArray({ control, name: "availableCallTimes" })
 
-  const watchedValues = watch()
   const techStack = watch("techStack") || []
 
   const addTechStack = (tech: string) => {
@@ -147,58 +236,98 @@ export default function CreateListingPage() {
   }
 
   const removeTechStack = (tech: string) => {
-    setValue(
-      "techStack",
-      techStack.filter((t) => t !== tech),
-    )
-  }
-
-  const nextStep = async () => {
-    const fieldsToValidate = getFieldsForStep(currentStep)
-    const isValid = await trigger(fieldsToValidate)
-    if (isValid) {
-      setCurrentStep(currentStep + 1)
-    }
-  }
-
-  const prevStep = () => {
-    setCurrentStep(currentStep - 1)
+    setValue("techStack", techStack.filter((t) => t !== tech))
   }
 
   const getFieldsForStep = (step: number): (keyof CreateListing)[] => {
     switch (step) {
-      case 1:
-        return ["title", "summary", "category", "monetization"]
-      case 2:
-        return ["askingPrice", "revenue", "profit", "trailing12", "traffic"]
-      case 3:
-        return ["techStack"]
-      case 4:
-        return ["availableCallTimes"]
-      case 5:
-        return ["ndaRequired", "sensitive.domain", "sensitive.repoUrls", "sensitive.analyticsLinks"]
-      default:
-        return []
+      case 1: return ["title", "summary", "category", "monetization"]
+      case 2: return ["askingPrice", "revenue", "profit", "trailing12", "traffic"]
+      case 3: return ["techStack"]
+      case 4: return ["availableCallTimes"]
+      case 5: return ["ndaRequired", "sensitive"]
+      default: return []
     }
   }
 
+  const nextStep = async () => {
+    const fieldsToValidate = getFieldsForStep(currentStep)
+    const isValid = await trigger(fieldsToValidate as any)
+    if (isValid) setCurrentStep((s) => s + 1)
+  }
+
+  const prevStep = () => setCurrentStep((s) => s - 1)
+
   const addCallTime = () => {
-    appendCallTime({
-      day: "",
-      time: "",
-      timezone: "EST",
-    })
+    appendCallTime({ day: "monday", time: "9:00 AM", timezone: "MST" })
+  }
+
+  const sendToLoginWithDraft = (draft: unknown) => {
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)) } catch {}
+    window.location.href = `/auth/login?next=${encodeURIComponent("/sell/create")}`
   }
 
   const onSubmit = async (data: CreateListing) => {
     setIsSubmitting(true)
     try {
-      console.log("Creating listing:", data)
-      // TODO: Implement API call
-      await new Promise((resolve) => setTimeout(resolve, 2000))
-      // Redirect to listing or dashboard
-    } catch (error) {
+      const { auth, db } = getFirebase()
+      const effectiveUser = user ?? auth.currentUser
+      if (!effectiveUser) {
+        toast({ title: "Authentication required", description: "Please log in to create a listing." })
+        sendToLoginWithDraft(data)
+        return
+      }
+
+      const payload = toCreateListingPayload(data)
+
+      // 1) write /listings with ownerId and timestamps
+      const listingRef = await addDoc(collection(db, "listings"), {
+        ownerId: effectiveUser.uid,
+        title: payload.title,
+        description: payload.description,
+        category: payload.category,
+        monetizationModel: payload.monetizationModel,
+        status: payload.status,
+        askingPrice: Number(payload.askingPrice) || 0,
+        revenue: Number(payload.revenue) || 0,
+        profit: Number(payload.profit) || 0,
+        trailing12: Number(payload.trailing12) || 0,
+        traffic: Number(payload.traffic) || 0,
+        techStack: payload.techStack,
+        assets: payload.assets,
+        ndaRequired: payload.ndaRequired,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+
+      // 2) write /listingSensitive/{listingId} (optional but recommended)
+      await setDoc(doc(db, "listingSensitive", listingRef.id), {
+        domain: payload.sensitive.domain || "",
+        repoUrls: payload.sensitive.repoUrls || [],
+        analyticsLinks: payload.sensitive.analyticsLinks || [],
+        docs: payload.sensitive.docs || [],
+        grantedTo: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }, { merge: true })
+
+      // 3) save availability if provided
+      if (data.availableCallTimes?.length) {
+        await saveAvailability(effectiveUser.uid, data.availableCallTimes)
+      }
+
+      try { localStorage.removeItem(DRAFT_KEY) } catch {}
+      toast({ title: "Listing submitted", description: "We’ll review it and notify you once it’s live." })
+      // singular route
+      useRouter().push(`/listing/${listingRef.id}`)
+      router.push(`/listing/${listingRef.id}`)
+    } catch (error: any) {
       console.error("Failed to create listing:", error)
+      toast({
+        title: "Couldn’t create listing",
+        description: error?.message ?? "Please try again.",
+        variant: "destructive",
+      })
     } finally {
       setIsSubmitting(false)
     }
@@ -237,8 +366,8 @@ export default function CreateListingPage() {
                 step.id === currentStep
                   ? "text-blue-600 font-medium"
                   : step.id < currentStep
-                    ? "text-green-600"
-                    : "text-muted-foreground"
+                  ? "text-green-600"
+                  : "text-muted-foreground"
               }`}
             >
               <p className="hidden sm:block">{step.title}</p>
@@ -438,24 +567,18 @@ export default function CreateListingPage() {
                     placeholder="Add technology (e.g., React, Node.js)"
                     value={techStackInput}
                     onChange={(e) => setTechStackInput(e.target.value)}
-                    onKeyPress={(e) => {
+                    onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault()
                         addTechStack(techStackInput)
                       }
                     }}
                   />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => addTechStack(techStackInput)}
-                    className="bg-transparent"
-                  >
+                  <Button type="button" variant="outline" onClick={() => addTechStack(techStackInput)} className="bg-transparent">
                     <Plus className="h-4 w-4" />
                   </Button>
                 </div>
 
-                {/* Common Tech Stack */}
                 <div className="space-y-2">
                   <p className="text-sm text-muted-foreground">Common technologies:</p>
                   <div className="flex flex-wrap gap-2">
@@ -475,7 +598,6 @@ export default function CreateListingPage() {
                   </div>
                 </div>
 
-                {/* Selected Tech Stack */}
                 {techStack.length > 0 && (
                   <div className="space-y-2">
                     <p className="text-sm font-medium">Selected technologies:</p>
@@ -483,11 +605,7 @@ export default function CreateListingPage() {
                       {techStack.map((tech) => (
                         <Badge key={tech} variant="secondary" className="flex items-center gap-1">
                           {tech}
-                          <button
-                            type="button"
-                            onClick={() => removeTechStack(tech)}
-                            className="ml-1 hover:text-destructive"
-                          >
+                          <button type="button" onClick={() => removeTechStack(tech)} className="ml-1 hover:text-destructive">
                             <X className="h-3 w-3" />
                           </button>
                         </Badge>
@@ -513,8 +631,7 @@ export default function CreateListingPage() {
               <Alert>
                 <Calendar className="h-4 w-4" />
                 <AlertDescription>
-                  Buyers will be able to schedule calls with you during these times. You can always modify your
-                  availability later.
+                  Buyers will be able to schedule calls with you during these times. You can modify your availability later.
                 </AlertDescription>
               </Alert>
 
@@ -538,7 +655,7 @@ export default function CreateListingPage() {
                 {callTimeFields.map((field, index) => (
                   <div key={field.id} className="flex gap-4 items-end p-4 border rounded-lg">
                     <div className="flex-1">
-                      <Label htmlFor={`day-${index}`}>Day</Label>
+                      <Label>Day</Label>
                       <Controller
                         name={`availableCallTimes.${index}.day`}
                         control={control}
@@ -560,7 +677,7 @@ export default function CreateListingPage() {
                     </div>
 
                     <div className="flex-1">
-                      <Label htmlFor={`time-${index}`}>Time</Label>
+                      <Label>Time</Label>
                       <Controller
                         name={`availableCallTimes.${index}.time`}
                         control={control}
@@ -582,7 +699,7 @@ export default function CreateListingPage() {
                     </div>
 
                     <div className="w-24">
-                      <Label htmlFor={`timezone-${index}`}>Timezone</Label>
+                      <Label>Timezone</Label>
                       <Controller
                         name={`availableCallTimes.${index}.timezone`}
                         control={control}
@@ -603,13 +720,7 @@ export default function CreateListingPage() {
                       />
                     </div>
 
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => removeCallTime(index)}
-                      className="bg-transparent"
-                    >
+                    <Button type="button" variant="outline" size="sm" onClick={() => removeCallTime(index)} className="bg-transparent">
                       <X className="h-4 w-4" />
                     </Button>
                   </div>
@@ -642,9 +753,7 @@ export default function CreateListingPage() {
                 <Controller
                   name="ndaRequired"
                   control={control}
-                  render={({ field }) => (
-                    <Checkbox id="ndaRequired" checked={field.value} onCheckedChange={field.onChange} />
-                  )}
+                  render={({ field }) => <Checkbox id="ndaRequired" checked={field.value} onCheckedChange={field.onChange} />}
                 />
                 <Label htmlFor="ndaRequired">Require NDA to view sensitive information</Label>
               </div>
@@ -652,8 +761,7 @@ export default function CreateListingPage() {
               <Alert>
                 <Info className="h-4 w-4" />
                 <AlertDescription>
-                  Sensitive information like domain names, repository links, and analytics data will only be shown to
-                  buyers who sign an NDA.
+                  Sensitive information like domain names, repository links, and analytics data will only be shown to buyers who sign an NDA.
                 </AlertDescription>
               </Alert>
 
@@ -665,20 +773,12 @@ export default function CreateListingPage() {
 
                 <div className="space-y-2">
                   <Label htmlFor="repoUrl">Repository URL</Label>
-                  <Input
-                    id="repoUrl"
-                    placeholder="https://github.com/username/repo"
-                    {...register("sensitive.repoUrls.0")}
-                  />
+                  <Input id="repoUrl" placeholder="https://github.com/username/repo" {...register("sensitive.repoUrls.0")} />
                 </div>
 
                 <div className="space-y-2">
                   <Label htmlFor="analyticsUrl">Analytics Dashboard URL</Label>
-                  <Input
-                    id="analyticsUrl"
-                    placeholder="https://analytics.google.com/..."
-                    {...register("sensitive.analyticsLinks.0")}
-                  />
+                  <Input id="analyticsUrl" placeholder="https://analytics.google.com/..." {...register("sensitive.analyticsLinks.0")} />
                 </div>
               </div>
             </CardContent>
@@ -696,61 +796,46 @@ export default function CreateListingPage() {
               <Alert>
                 <Info className="h-4 w-4" />
                 <AlertDescription>
-                  Your listing will be reviewed by our team before going live. This typically takes 1-2 business days.
+                  Your listing will be reviewed by our team before going live.
                 </AlertDescription>
               </Alert>
 
               <div className="space-y-4">
                 <div>
                   <h3 className="font-semibold mb-2">Basic Information</h3>
-                  <p>
-                    <strong>Title:</strong> {watchedValues.title}
-                  </p>
-                  <p>
-                    <strong>Category:</strong> {watchedValues.category}
-                  </p>
-                  <p>
-                    <strong>Monetization:</strong> {watchedValues.monetization}
-                  </p>
+                  <p><strong>Title:</strong> {watchedValues.title}</p>
+                  <p><strong>Category:</strong> {watchedValues.category}</p>
+                  <p><strong>Monetization:</strong> {watchedValues.monetization}</p>
                 </div>
 
                 <div>
                   <h3 className="font-semibold mb-2">Financial Details</h3>
-                  <p>
-                    <strong>Asking Price:</strong> ${watchedValues.askingPrice?.toLocaleString()}
-                  </p>
-                  <p>
-                    <strong>Annual Revenue:</strong> ${watchedValues.revenue?.toLocaleString()}
-                  </p>
-                  <p>
-                    <strong>Annual Profit:</strong> ${watchedValues.profit?.toLocaleString()}
-                  </p>
+                  <p><strong>Asking Price:</strong> ${watchedValues.askingPrice?.toLocaleString()}</p>
+                  <p><strong>Annual Revenue:</strong> ${watchedValues.revenue?.toLocaleString()}</p>
+                  <p><strong>Annual Profit:</strong> ${watchedValues.profit?.toLocaleString()}</p>
                 </div>
 
                 <div>
                   <h3 className="font-semibold mb-2">Technology Stack</h3>
                   <div className="flex flex-wrap gap-2">
-                    {techStack.map((tech) => (
-                      <Badge key={tech} variant="outline">
-                        {tech}
-                      </Badge>
+                    {(watchedValues.techStack ?? []).map((tech) => (
+                      <Badge key={tech} variant="outline">{tech}</Badge>
                     ))}
                   </div>
                 </div>
 
-                {/* Availability */}
-                {watchedValues.availableCallTimes && watchedValues.availableCallTimes.length > 0 && (
+                {watchedValues.availableCallTimes?.length ? (
                   <div>
                     <h3 className="font-semibold mb-2">Availability</h3>
                     <div className="space-y-1">
-                      {watchedValues.availableCallTimes.map((callTime, index) => (
-                        <p key={index} className="text-sm">
-                          <strong>{callTime.day}:</strong> {callTime.time} {callTime.timezone}
+                      {watchedValues.availableCallTimes.map((slot, i) => (
+                        <p key={i} className="text-sm">
+                          <strong>{slot.day}:</strong> {slot.time} {slot.timezone}
                         </p>
                       ))}
                     </div>
                   </div>
-                )}
+                ) : null}
               </div>
             </CardContent>
           </Card>
@@ -758,13 +843,7 @@ export default function CreateListingPage() {
 
         {/* Navigation */}
         <div className="flex justify-between mt-8">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={prevStep}
-            disabled={currentStep === 1}
-            className="bg-transparent"
-          >
+          <Button type="button" variant="outline" onClick={prevStep} disabled={currentStep === 1} className="bg-transparent">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Previous
           </Button>
@@ -775,7 +854,7 @@ export default function CreateListingPage() {
               <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
           ) : (
-            <Button type="submit" disabled={isSubmitting}>
+            <Button type="submit" disabled={isSubmitting || !authReady}>
               {isSubmitting ? "Submitting..." : "Submit for Review"}
             </Button>
           )}

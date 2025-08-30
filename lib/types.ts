@@ -1,15 +1,28 @@
 // Core data models for Kaploosh
+export type UserRole = "buyer" | "seller" | "admin"
 
 export interface User {
-  uid: string
-  displayName: string
+  uid: string                 // canonical identifier
   email: string
+  name: string                // human display name
+  avatar?: string | null
+  role: UserRole
+  createdAt: Date             // keep as Date in-memory
   emailVerified: boolean
-  role: "buyer" | "seller" | "admin"
-  photoURL?: string
-  createdAt: Date
-  partnerOfferSeen: boolean
+  profile: UserProfile
+  // optional app flags
+  partnerOfferSeen?: boolean
 }
+
+export interface UserProfile {
+  bio: string
+  location: string
+  website: string
+  linkedin: string
+  twitter: string
+}
+
+export type ListingStatus = "live" | "pending" | "sold" | "paused"
 
 export interface Listing {
   id: string
@@ -18,6 +31,7 @@ export interface Listing {
   summary: string
   category: string
   monetization: string
+  status: ListingStatus
   askingPrice: number
   revenue: number
   profit: number
@@ -25,7 +39,6 @@ export interface Listing {
   traffic: number
   techStack: string[]
   assets: string[]
-  status: "draft" | "pending" | "live" | "under_offer" | "sold"
   createdAt: Date
   updatedAt: Date
   ndaRequired: boolean

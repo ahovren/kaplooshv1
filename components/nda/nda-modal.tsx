@@ -98,76 +98,84 @@ export function NDAModal({ isOpen, onClose, onSign, listingId, listingTitle }: N
             <div className="space-y-4 text-sm">
               <h3 className="font-semibold text-base">MUTUAL NON-DISCLOSURE AGREEMENT</h3>
 
+              <p className="text-muted-foreground">
+                This Mutual Non-Disclosure Agreement (“Agreement”) is entered into between the owner of the listing 
+                entitled <strong>{listingTitle}</strong> (“Disclosing Party”) and the undersigned party (“Receiving Party”).
+              </p>
+
               <div>
                 <h4 className="font-semibold mb-2">1. Definition of Confidential Information</h4>
                 <p className="text-muted-foreground">
-                  "Confidential Information" means any and all non-public, proprietary, or confidential information
-                  disclosed by either party, including but not limited to: business plans, financial information,
-                  customer lists, technical data, trade secrets, know-how, research, product plans, products, services,
-                  customers, customer lists, markets, software, developments, inventions, processes, formulas,
-                  technology, designs, drawings, engineering, hardware configuration information, marketing, finances,
-                  or other business information.
+                  “Confidential Information” means all non-public, proprietary, or confidential information relating to the 
+                  Listing, including but not limited to business plans, financial statements, domain names, code repositories, 
+                  customer lists, intellectual property, marketing data, and any other information marked or reasonably understood 
+                  as confidential.
                 </p>
               </div>
 
               <div>
                 <h4 className="font-semibold mb-2">2. Obligations</h4>
                 <p className="text-muted-foreground">
-                  Each party agrees to: (a) hold and maintain the Confidential Information in strict confidence; (b) not
-                  disclose the Confidential Information to any third parties without prior written consent; (c) not use
-                  the Confidential Information for any purpose other than evaluating potential business opportunities;
-                  (d) protect the Confidential Information with the same degree of care used to protect its own
-                  confidential information, but in no event less than reasonable care.
+                  Receiving Party agrees to: (a) hold the Confidential Information in strict confidence; (b) use it solely for 
+                  evaluating a potential transaction regarding the Listing; (c) not disclose it to any third party without 
+                  Disclosing Party’s prior written consent; and (d) protect it with the same care as its own confidential information, 
+                  but no less than reasonable care.
                 </p>
               </div>
 
               <div>
-                <h4 className="font-semibold mb-2">3. Exceptions</h4>
+                <h4 className="font-semibold mb-2">3. Non-Solicitation & Non-Circumvention</h4>
                 <p className="text-muted-foreground">
-                  The obligations above do not apply to information that: (a) is or becomes publicly available through
-                  no breach of this Agreement; (b) is rightfully received from a third party without breach of any
-                  confidentiality obligation; (c) is independently developed without use of or reference to Confidential
-                  Information; (d) is required to be disclosed by law or court order.
+                  Receiving Party shall not, directly or indirectly, solicit or do business with the Disclosing Party’s customers, 
+                  employees, contractors, or suppliers identified through Confidential Information, nor bypass the Kaploosh platform 
+                  to negotiate outside this Agreement.
                 </p>
               </div>
 
               <div>
-                <h4 className="font-semibold mb-2">4. Term</h4>
+                <h4 className="font-semibold mb-2">4. Exceptions</h4>
                 <p className="text-muted-foreground">
-                  This Agreement shall remain in effect for a period of three (3) years from the date of execution, or
-                  until terminated by either party with thirty (30) days written notice.
+                  Obligations do not apply to information that: (a) is publicly available without breach; (b) was lawfully obtained 
+                  without duty of confidentiality; (c) was independently developed without reference to Confidential Information; 
+                  or (d) must be disclosed by law, provided prompt notice is given.
                 </p>
               </div>
 
               <div>
-                <h4 className="font-semibold mb-2">5. Return of Information</h4>
+                <h4 className="font-semibold mb-2">5. Term & Survival</h4>
                 <p className="text-muted-foreground">
-                  Upon termination of this Agreement or upon request, each party shall promptly return or destroy all
-                  documents, materials, and other tangible manifestations of Confidential Information.
+                  This Agreement remains in effect for three (3) years from the date of signing. Confidentiality obligations for 
+                  trade secrets survive indefinitely.
                 </p>
               </div>
 
               <div>
                 <h4 className="font-semibold mb-2">6. Remedies</h4>
                 <p className="text-muted-foreground">
-                  Each party acknowledges that any breach of this Agreement may cause irreparable harm for which
-                  monetary damages would be inadequate, and therefore agrees that the non-breaching party shall be
-                  entitled to seek injunctive relief and other equitable remedies.
+                  Receiving Party acknowledges that monetary damages may be inadequate, and Disclosing Party is entitled to seek 
+                  injunctive relief, specific performance, and recovery of reasonable attorneys’ fees in case of breach.
                 </p>
               </div>
 
               <div>
                 <h4 className="font-semibold mb-2">7. Governing Law</h4>
                 <p className="text-muted-foreground">
-                  This Agreement shall be governed by and construed in accordance with the laws of the State of
-                  Delaware, without regard to its conflict of laws principles.
+                  This Agreement is governed by Delaware law, with exclusive venue in state or federal courts located in Delaware.
+                </p>
+              </div>
+
+              <div>
+                <h4 className="font-semibold mb-2">8. Entire Agreement & Electronic Execution</h4>
+                <p className="text-muted-foreground">
+                  This Agreement constitutes the entire understanding between the parties. Execution by electronic acceptance, 
+                  including checkbox, IP address, and timestamp, shall be deemed valid and enforceable.
                 </p>
               </div>
 
               <div className="pt-4 border-t">
                 <p className="text-xs text-muted-foreground">
-                  By signing this NDA, you agree to be bound by all terms and conditions set forth above. This agreement
-                  is legally binding and enforceable.
+                  By signing this NDA, you acknowledge that you have read and agree to all terms and conditions herein. This 
+                  Agreement is legally binding and enforceable.
                 </p>
               </div>
             </div>

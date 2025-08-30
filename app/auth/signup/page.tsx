@@ -13,6 +13,27 @@ import { z } from "zod"
 import Link from "next/link"
 import { useState } from "react"
 import { Eye, EyeOff, Mail } from "lucide-react"
+import { useSearchParams, useRouter } from "next/navigation"
+
+// ⬇️ REPLACE these two lines:
+// import { authService, firestoreService } from "@/lib/firebase"
+import { getFirebase } from "@/lib/firebase"
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  updateProfile,
+  GoogleAuthProvider,
+  signInWithPopup,
+} from "firebase/auth"
+import {
+  collection,
+  doc,
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from "firebase/firestore"
 
 const signupSchema = z
   .object({
@@ -21,10 +42,7 @@ const signupSchema = z
     password: z
       .string()
       .min(8, "Password must be at least 8 characters")
-      .regex(
-        /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/,
-        "Password must contain at least one uppercase letter, one lowercase letter, and one number",
-      ),
+      .regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/, "Password must contain at least one uppercase letter, one lowercase letter, and one number"),
     confirmPassword: z.string(),
     acceptTerms: z.boolean().refine((val) => val === true, "You must accept the terms and conditions"),
   })
@@ -42,31 +60,90 @@ export default function SignupPage() {
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
 
+  const search = useSearchParams()
+  const router = useRouter()
+
+  const rawNext = search.get("next") || ""
+  const next = rawNext.startsWith("/") ? rawNext : "/account"
+
   const {
     register,
     handleSubmit,
     formState: { errors },
     setValue,
     watch,
-  } = useForm<SignupForm>({
-    resolver: zodResolver(signupSchema),
-  })
+  } = useForm<SignupForm>({ resolver: zodResolver(signupSchema) })
 
   const acceptTerms = watch("acceptTerms")
+
+  // 🔧 New: ensure profile in Firestore (client-side)
+  const ensureUserProfile = async (
+    u: { uid: string; email: string | null; displayName: string | null },
+    source: "password" | "google",
+  ) => {
+    const { db } = getFirebase()
+
+    // We'll store user doc by UID (no need to query first)
+    const userRef = doc(db, "users", u.uid)
+
+    // If you prefer to check existence, you can fetch; otherwise just set with merge
+    await setDoc(
+      userRef,
+      {
+        uid: u.uid,
+        email: (u.email || "").toLowerCase(),
+        displayName: u.displayName || "",
+        provider: source,
+        role: "user",
+        termsAccepted: acceptTerms === true,
+        termsAcceptedAt: serverTimestamp(),
+        onboarded: false,
+        updatedAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+      },
+      { merge: true }
+    )
+  }
 
   const onSubmit = async (data: SignupForm) => {
     setIsLoading(true)
     setError(null)
-
     try {
-      // TODO: Implement Firebase Auth signup
-      console.log("Signup attempt:", data)
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 1000))
+      const { auth } = getFirebase()
+      const cred = await createUserWithEmailAndPassword(auth, data.email, data.password)
+      if (data.displayName) {
+        await updateProfile(cred.user, { displayName: data.displayName })
+      }
+
+      await ensureUserProfile(
+        { uid: cred.user.uid, email: cred.user.email, displayName: cred.user.displayName },
+        "password",
+      )
 
       setSuccess(true)
-    } catch (err) {
-      setError("Failed to create account. Please try again.")
+    } catch (err: any) {
+      setError(err?.message || "Failed to create account. Please try again.")
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const onGoogle = async () => {
+    setIsLoading(true)
+    setError(null)
+    try {
+      const { auth } = getFirebase()
+      const provider = new GoogleAuthProvider()
+      const cred = await signInWithPopup(auth, provider)
+
+      await ensureUserProfile(
+        { uid: cred.user.uid, email: cred.user.email, displayName: cred.user.displayName },
+        "google",
+      )
+
+      router.replace(next)
+    } catch (err: any) {
+      setError(err?.message || "Google sign-in failed. Please try again.")
     } finally {
       setIsLoading(false)
     }
@@ -79,20 +156,20 @@ export default function SignupPage() {
           <CardHeader className="text-center">
             <CardTitle className="text-2xl text-green-600">Account Created!</CardTitle>
             <CardDescription>
-              We've sent a verification email to your inbox. Please check your email and click the verification link to
+              We&apos;ve sent a verification email to your inbox (if required). Please check your email and click the link to
               activate your account.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <Button asChild className="w-full">
-              <Link href="/auth/login">Continue to Login</Link>
+              <Link href={`/auth/login${rawNext ? `?next=${encodeURIComponent(rawNext)}` : ""}`}>Continue to Login</Link>
             </Button>
           </CardContent>
         </Card>
       </div>
     )
   }
-
+  
   return (
     <div className="min-h-screen flex items-center justify-center bg-muted/50 px-4">
       <Card className="w-full max-w-md">
@@ -116,6 +193,7 @@ export default function SignupPage() {
                 placeholder="Enter your full name"
                 {...register("displayName")}
                 className={errors.displayName ? "border-destructive" : ""}
+                autoComplete="name"
               />
               {errors.displayName && <p className="text-sm text-destructive">{errors.displayName.message}</p>}
             </div>
@@ -128,6 +206,7 @@ export default function SignupPage() {
                 placeholder="Enter your email"
                 {...register("email")}
                 className={errors.email ? "border-destructive" : ""}
+                autoComplete="email"
               />
               {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
             </div>
@@ -141,6 +220,7 @@ export default function SignupPage() {
                   placeholder="Create a password"
                   {...register("password")}
                   className={errors.password ? "border-destructive pr-10" : "pr-10"}
+                  autoComplete="new-password"
                 />
                 <Button
                   type="button"
@@ -148,6 +228,7 @@ export default function SignupPage() {
                   size="sm"
                   className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent"
                   onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </Button>
@@ -164,6 +245,7 @@ export default function SignupPage() {
                   placeholder="Confirm your password"
                   {...register("confirmPassword")}
                   className={errors.confirmPassword ? "border-destructive pr-10" : "pr-10"}
+                  autoComplete="new-password"
                 />
                 <Button
                   type="button"
@@ -171,6 +253,7 @@ export default function SignupPage() {
                   size="sm"
                   className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent"
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                  aria-label={showConfirmPassword ? "Hide password" : "Show password"}
                 >
                   {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </Button>
@@ -181,18 +264,14 @@ export default function SignupPage() {
             <div className="flex items-center space-x-2">
               <Checkbox
                 id="acceptTerms"
-                checked={acceptTerms}
+                checked={watch("acceptTerms")}
                 onCheckedChange={(checked) => setValue("acceptTerms", checked as boolean)}
               />
               <Label htmlFor="acceptTerms" className="text-sm">
                 I agree to the{" "}
-                <Link href="/terms" className="text-blue-600 hover:text-blue-500 transition-colors">
-                  Terms of Service
-                </Link>{" "}
+                <Link href="/terms" className="text-blue-600 hover:text-blue-500 transition-colors">Terms of Service</Link>{" "}
                 and{" "}
-                <Link href="/privacy" className="text-blue-600 hover:text-blue-500 transition-colors">
-                  Privacy Policy
-                </Link>
+                <Link href="/privacy" className="text-blue-600 hover:text-blue-500 transition-colors">Privacy Policy</Link>
               </Label>
             </div>
             {errors.acceptTerms && <p className="text-sm text-destructive">{errors.acceptTerms.message}</p>}
@@ -204,14 +283,23 @@ export default function SignupPage() {
 
           <Separator />
 
-          <Button variant="outline" className="w-full bg-transparent" disabled={isLoading}>
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full bg-transparent"
+            disabled={isLoading}
+            onClick={onGoogle}
+          >
             <Mail className="mr-2 h-4 w-4" />
             Continue with Google
           </Button>
 
           <p className="text-center text-sm text-muted-foreground">
             Already have an account?{" "}
-            <Link href="/auth/login" className="text-blue-600 hover:text-blue-500 transition-colors">
+            <Link
+              href={`/auth/login${rawNext ? `?next=${encodeURIComponent(rawNext)}` : ""}`}
+              className="text-blue-600 hover:text-blue-500 transition-colors"
+            >
               Sign in
             </Link>
           </p>

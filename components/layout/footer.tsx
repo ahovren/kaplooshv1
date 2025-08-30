@@ -76,6 +76,11 @@ export function Footer() {
                   Privacy Policy
                 </Link>
               </li>
+              <li>
+                <Link href="/fees" onClick={scrollToTop} className="hover:text-foreground transition-colors">
+                  Fees
+                </Link>
+              </li>
             </ul>
           </div>
 
@@ -88,7 +93,7 @@ export function Footer() {
         </div>
 
         <div className="border-t mt-8 pt-8 text-center text-sm text-muted-foreground">
-          <p>&copy; 2024 Kaploosh. All rights reserved.</p>
+          <p>&copy; 2025 Kaploosh. All rights reserved.</p>
         </div>
       </div>
     </footer>

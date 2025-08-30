@@ -1,6 +1,7 @@
+// app/valuations/page.tsx
 "use client"
 
-import { useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { Button } from "@/components/ui/button"
@@ -10,47 +11,14 @@ import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Calculator, TrendingUp, DollarSign, Users, Code } from "lucide-react"
 import { createValuationSchema, type CreateValuation } from "@/lib/schemas"
 import { formatCurrency } from "@/lib/utils"
 
-const TECH_OPTIONS = [
-  "React",
-  "Vue.js",
-  "Angular",
-  "Next.js",
-  "Node.js",
-  "Python",
-  "Django",
-  "Flask",
-  "Ruby on Rails",
-  "PHP",
-  "Laravel",
-  "WordPress",
-  "Shopify",
-  "WooCommerce",
-  "PostgreSQL",
-  "MySQL",
-  "MongoDB",
-  "Redis",
-  "AWS",
-  "Google Cloud",
-  "Vercel",
-]
+const TECH_OPTIONS = ["React","Vue.js","Angular","Next.js","Node.js","Python","Django","Flask","Ruby on Rails","PHP","Laravel","WordPress","Shopify","WooCommerce","PostgreSQL","MySQL","MongoDB","Redis","AWS","Google Cloud","Vercel"]
 
-const NICHE_OPTIONS = [
-  "SaaS",
-  "E-commerce",
-  "Content/Media",
-  "Marketplace",
-  "Mobile App",
-  "Newsletter",
-  "Affiliate",
-  "Dropshipping",
-  "Education",
-  "Healthcare",
-  "Fintech",
-]
+const NICHE_OPTIONS = ["SaaS","E-commerce","Content/Media","Marketplace","Mobile App","Newsletter","Affiliate","Dropshipping","Education","Healthcare","Fintech"]
 
 const CHANNEL_OPTIONS = [
   { key: "organic", label: "Organic Search" },
@@ -63,72 +31,132 @@ const CHANNEL_OPTIONS = [
   { key: "other", label: "Other" },
 ]
 
+// extend your form type with the extra fields your API expects
+type FormValues = CreateValuation & {
+  recurringPct: number
+  sessionsMonthly: number
+  ownerHours: number
+  customers?: number
+  supplierConcentrationPct?: number
+  customerConcentrationPct?: number
+  nicheDurability: number
+  brandStrength: number
+  platformRisk: "none" | "low" | "medium" | "high"
+}
+
+const DRAFT_KEY = "valuation:draft:v1"
+
 export default function ValuationsPage() {
   const [step, setStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
-  const [valuation, setValuation] = useState<any>(null)
+  const [valuation, setValuation] = useState<{
+    low: number; mid: number; high: number; multiple: number; basis: "profit"|"revenue"; confidence: number
+  } | null>(null)
   const [selectedTech, setSelectedTech] = useState<string[]>([])
   const [channelMix, setChannelMix] = useState<Record<string, number>>({})
+  const [email, setEmail] = useState("")
+  const [emailSending, setEmailSending] = useState(false)
+  const [emailError, setEmailError] = useState<string | null>(null)
+  const [emailSuccess, setEmailSuccess] = useState<string | null>(null)
+  const [lastInputs, setLastInputs] = useState<FormValues | null>(null)
 
-  const form = useForm<CreateValuation>({
-    resolver: zodResolver(createValuationSchema),
+  const form = useForm<FormValues>({
+    resolver: zodResolver(createValuationSchema as any),
     defaultValues: {
-      revenue: 0,
-      profit: 0,
-      growth: 0,
-      churn: 0,
-      channelMix: {},
-      age: 0,
-      niche: "",
-      tech: [],
+      revenue: 0, profit: 0, growth: 0, churn: 0, channelMix: {}, age: 0, niche: "", tech: [],
+      recurringPct: 0, sessionsMonthly: 0, ownerHours: 0, customers: 0,
+      supplierConcentrationPct: 0, customerConcentrationPct: 0,
+      nicheDurability: 3, brandStrength: 3, platformRisk: "medium",
     },
   })
 
+  // restore any draft
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY)
+      if (raw) {
+        const data = JSON.parse(raw)
+        Object.entries(data.form || {}).forEach(([k, v]) => {
+          // @ts-ignore
+          form.setValue(k, v)
+        })
+        if (Array.isArray(data.selectedTech)) setSelectedTech(data.selectedTech)
+        if (data.channelMix && typeof data.channelMix === "object") {
+          setChannelMix(data.channelMix)
+          form.setValue("channelMix", data.channelMix as any)
+        }
+      }
+    } catch {}
+  }, [form])
+
   const totalSteps = 4
   const progress = (step / totalSteps) * 100
+  const organicPct = channelMix.organic || 0
+  const channelConcentrationPct = useMemo(() => {
+    const vals = Object.values(channelMix)
+    return vals.length ? Math.max(...vals) : 0
+  }, [channelMix])
 
   const handleTechToggle = (tech: string) => {
     const updated = selectedTech.includes(tech) ? selectedTech.filter((t) => t !== tech) : [...selectedTech, tech]
     setSelectedTech(updated)
-    form.setValue("tech", updated)
+    form.setValue("tech", updated as any)
   }
 
   const handleChannelChange = (channel: string, value: number) => {
     const updated = { ...channelMix, [channel]: value }
     setChannelMix(updated)
-    form.setValue("channelMix", updated)
+    form.setValue("channelMix", updated as any)
   }
 
-  const onSubmit = async (data: CreateValuation) => {
+  const onSubmit = async (data: FormValues) => {
     setIsLoading(true)
+    setEmailError(null)
+    setEmailSuccess(null)
+
     try {
-      // Simulate API call with mock data
-      await new Promise((resolve) => setTimeout(resolve, 2000))
-
-      // Mock valuation calculation
-      const multiple = data.profit > 0 ? data.revenue / data.profit : 3
-      const growthMultiplier = 1 + data.growth / 100
-      const churnPenalty = 1 - data.churn / 200
-      const ageBonus = Math.min(data.age / 5, 0.2) + 1
-
-      const baseValuation = data.revenue * multiple * growthMultiplier * churnPenalty * ageBonus
-      const rangeMin = Math.round(baseValuation * 0.8)
-      const rangeMax = Math.round(baseValuation * 1.2)
-
-      const mockValuation = {
-        id: "val-" + Date.now(),
-        userId: "current-user",
-        inputs: data,
-        output: {
-          rangeMin,
-          rangeMax,
-          commentary: `Based on your business metrics, this valuation reflects strong fundamentals with ${data.growth}% growth and ${data.churn}% churn rate. The ${data.niche} niche and ${data.age}-year operating history support this range. Consider the diverse channel mix as a positive factor for sustainability.`,
-        },
-        createdAt: new Date(),
+      const payload = {
+        revenueTTM: Number(data.revenue || 0),
+        profitTTM: Number(data.profit || 0) || undefined,
+        growthPct: Number(data.growth || 0),
+        recurringPct: Number(data.recurringPct || 0),
+        ageYears: Number(data.age || 0),
+        ownerHours: Number(data.ownerHours || 0),
+        sessionsMonthly: Number(data.sessionsMonthly || 0),
+        organicPct: Number(organicPct || 0),
+        churnPct: Number(data.churn || 0),
+        customers: Number(data.customers || 0) || undefined,
+        supplierConcentrationPct: Number(data.supplierConcentrationPct || 0) || undefined,
+        channelConcentrationPct: Number(channelConcentrationPct || 0) || undefined,
+        customerConcentrationPct: Number(data.customerConcentrationPct || 0) || undefined,
+        platformRisk: data.platformRisk || "medium",
+        nicheDurability: Number(data.nicheDurability || 3) as 1|2|3|4|5,
+        brandStrength: Number(data.brandStrength || 3) as 1|2|3|4|5,
       }
 
-      setValuation(mockValuation)
+      const res = await fetch("/api/valuation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      const json = await res.json()
+      if (!res.ok || !json?.ok) throw new Error(json?.error || "Failed to calculate")
+
+      const r = json.result as {
+        valuation: { low:number; mid:number; high:number }
+        multiple:number; basis:"profit"|"revenue"; confidence:number
+      }
+      setValuation({
+        low: r.valuation.low,
+        mid: r.valuation.mid,
+        high: r.valuation.high,
+        multiple: r.multiple,
+        basis: r.basis,
+        confidence: r.confidence,
+      })
+      setLastInputs(data)
       setStep(5)
+      try { localStorage.removeItem(DRAFT_KEY) } catch {}
     } catch (error) {
       console.error("Valuation error:", error)
     } finally {
@@ -136,102 +164,114 @@ export default function ValuationsPage() {
     }
   }
 
-  const nextStep = () => {
-    if (step < totalSteps) {
-      setStep(step + 1)
+  const nextStep = () => setStep((s) => Math.min(s + 1, totalSteps))
+  const prevStep = () => setStep((s) => Math.max(s - 1, 1))
+
+  const isValidEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
+
+  const sendEmail = async () => {
+    setEmailError(null)
+    setEmailSuccess(null)
+    if (!email || !isValidEmail(email)) {
+      setEmailError("Please enter a valid email address.")
+      return
+    }
+    if (!valuation) {
+      setEmailError("No valuation to send yet.")
+      return
+    }
+    setEmailSending(true)
+    try {
+      const payload = {
+        email,
+        valuation,
+        inputs: lastInputs ?? form.getValues(),
+      }
+      const res = await fetch("/api/valuation/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      const json = await res.json()
+      if (!res.ok || !json?.ok) throw new Error(json?.error || "Failed to send email")
+      setEmailSuccess("Sent! Check your inbox for your valuation.")
+    } catch (e: any) {
+      console.error(e)
+      setEmailError("We couldn't send the email right now. Please try again.")
+    } finally {
+      setEmailSending(false)
     }
   }
 
-  const prevStep = () => {
-    if (step > 1) {
-      setStep(step - 1)
-    }
-  }
-
+  // Results view
   if (step === 5 && valuation) {
     return (
       <div className="container mx-auto px-4 py-8 max-w-4xl">
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold mb-2">Your Business Valuation</h1>
-          <p className="text-muted-foreground">Based on your business metrics and market data</p>
+          <p className="text-muted-foreground">Based on your inputs and market-style adjustments</p>
         </div>
 
         <Card className="mb-8">
           <CardHeader className="text-center">
             <CardTitle className="text-2xl">Estimated Value Range</CardTitle>
             <div className="text-4xl font-bold text-green-600 mt-4">
-              {formatCurrency(valuation.output.rangeMin)} - {formatCurrency(valuation.output.rangeMax)}
+              {formatCurrency(valuation.low)} - {formatCurrency(valuation.high)}
             </div>
+            <p className="text-sm text-muted-foreground mt-2">
+              Midpoint: <strong>{formatCurrency(valuation.mid)}</strong> · Multiple: <strong>{valuation.multiple}×</strong> ({valuation.basis})
+              {" "}· Confidence: {valuation.confidence}%
+            </p>
           </CardHeader>
+
           <CardContent>
-            <div className="bg-muted/50 p-6 rounded-lg">
-              <h3 className="font-semibold mb-3">Valuation Commentary</h3>
-              <p className="text-muted-foreground leading-relaxed">{valuation.output.commentary}</p>
-            </div>
-
-            <div className="grid md:grid-cols-2 gap-6 mt-6">
+            <div className="grid md:grid-cols-2 gap-6 mt-2">
               <div>
-                <h3 className="font-semibold mb-3">Key Metrics</h3>
-                <div className="space-y-2 text-sm">
-                  <div className="flex justify-between">
-                    <span>Annual Revenue:</span>
-                    <span className="font-medium">{formatCurrency(valuation.inputs.revenue)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Annual Profit:</span>
-                    <span className="font-medium">{formatCurrency(valuation.inputs.profit)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Growth Rate:</span>
-                    <span className="font-medium">{valuation.inputs.growth}%</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Churn Rate:</span>
-                    <span className="font-medium">{valuation.inputs.churn}%</span>
-                  </div>
-                </div>
+                <h3 className="font-semibold mb-3">What this means</h3>
+                <p className="text-sm text-muted-foreground leading-relaxed">
+                  This is an estimate, not financial advice. Final pricing depends on due diligence, market demand,
+                  and risk factors like customer/supplier concentration and platform dependencies.
+                </p>
               </div>
-
               <div>
-                <h3 className="font-semibold mb-3">Business Details</h3>
-                <div className="space-y-2 text-sm">
-                  <div className="flex justify-between">
-                    <span>Niche:</span>
-                    <span className="font-medium">{valuation.inputs.niche}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Age:</span>
-                    <span className="font-medium">{valuation.inputs.age} years</span>
-                  </div>
-                  <div>
-                    <span>Tech Stack:</span>
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {valuation.inputs.tech.slice(0, 3).map((tech: string) => (
-                        <Badge key={tech} variant="secondary" className="text-xs">
-                          {tech}
-                        </Badge>
-                      ))}
-                      {valuation.inputs.tech.length > 3 && (
-                        <Badge variant="secondary" className="text-xs">
-                          +{valuation.inputs.tech.length - 3} more
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
+                <h3 className="font-semibold mb-3">Next steps</h3>
+                <div className="flex flex-wrap gap-2">
+                  <Button onClick={() => window.location.reload()}>Get Another Valuation</Button>
+                  <Button variant="outline" asChild><a href="/sell/create">Create a Listing</a></Button>
+                  <Button variant="outline" asChild><a href="/browse">Browse Listings</a></Button>
                 </div>
               </div>
             </div>
 
             <Separator className="my-6" />
 
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <Button onClick={() => window.location.reload()}>Get Another Valuation</Button>
-              <Button variant="outline" asChild>
-                <a href="/sell/create">Create a Listing</a>
-              </Button>
-              <Button variant="outline" asChild>
-                <a href="/browse">Browse Listings</a>
-              </Button>
+            {/* Email results section */}
+            <div className="mt-4">
+              <h3 className="font-semibold mb-2">Email these results</h3>
+              <p className="text-sm text-muted-foreground mb-3">
+                Enter your email and we’ll send a summary of your valuation.
+              </p>
+              <div className="flex gap-2 max-w-md">
+                <Input
+                  type="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+                <Button onClick={sendEmail} disabled={emailSending}>
+                  {emailSending ? "Sending..." : "Send"}
+                </Button>
+              </div>
+              {emailError && (
+                <Alert variant="destructive" className="mt-3">
+                  <AlertDescription>{emailError}</AlertDescription>
+                </Alert>
+              )}
+              {emailSuccess && (
+                <Alert className="mt-3">
+                  <AlertDescription>{emailSuccess}</AlertDescription>
+                </Alert>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -239,6 +279,7 @@ export default function ValuationsPage() {
     )
   }
 
+  // Wizard
   return (
     <div className="container mx-auto px-4 py-8 max-w-2xl">
       <div className="text-center mb-8">
@@ -248,9 +289,7 @@ export default function ValuationsPage() {
 
       <div className="mb-8">
         <div className="flex justify-between text-sm text-muted-foreground mb-2">
-          <span>
-            Step {step} of {totalSteps}
-          </span>
+          <span>Step {step} of {totalSteps}</span>
           <span>{Math.round(progress)}% Complete</span>
         </div>
         <Progress value={progress} className="h-2" />
@@ -260,32 +299,16 @@ export default function ValuationsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              {step === 1 && (
-                <>
-                  <DollarSign className="h-5 w-5" /> Financial Metrics
-                </>
-              )}
-              {step === 2 && (
-                <>
-                  <TrendingUp className="h-5 w-5" /> Growth & Performance
-                </>
-              )}
-              {step === 3 && (
-                <>
-                  <Users className="h-5 w-5" /> Traffic & Channels
-                </>
-              )}
-              {step === 4 && (
-                <>
-                  <Code className="h-5 w-5" /> Business Details
-                </>
-              )}
+              {step === 1 && (<><DollarSign className="h-5 w-5" /> Financial Metrics</>)}
+              {step === 2 && (<><TrendingUp className="h-5 w-5" /> Growth & Performance</>)}
+              {step === 3 && (<><Users className="h-5 w-5" /> Traffic & Channels</>)}
+              {step === 4 && (<><Code className="h-5 w-5" /> Business Details</>)}
             </CardTitle>
             <CardDescription>
               {step === 1 && "Tell us about your business revenue and profitability"}
-              {step === 2 && "Share your growth rate and customer retention metrics"}
-              {step === 3 && "How do customers find and engage with your business?"}
-              {step === 4 && "Final details about your business and technology"}
+              {step === 2 && "Share growth, recurring share, and retention metrics"}
+              {step === 3 && "How customers find you + your traffic scale"}
+              {step === 4 && "Final risk & business details"}
             </CardDescription>
           </CardHeader>
 
@@ -294,35 +317,26 @@ export default function ValuationsPage() {
               <>
                 <div className="grid md:grid-cols-2 gap-4">
                   <div>
-                    <Label htmlFor="revenue">Annual Revenue ($)</Label>
-                    <Input
-                      id="revenue"
-                      type="number"
-                      placeholder="120000"
-                      {...form.register("revenue", { valueAsNumber: true })}
-                    />
-                    {form.formState.errors.revenue && (
-                      <p className="text-sm text-red-500 mt-1">{form.formState.errors.revenue.message}</p>
-                    )}
+                    <Label htmlFor="revenue">Annual Revenue (TTM) $</Label>
+                    <Input id="revenue" type="number" placeholder="120000" {...form.register("revenue", { valueAsNumber: true })} />
+                    {form.formState.errors.revenue && <p className="text-sm text-red-500 mt-1">{String(form.formState.errors.revenue.message)}</p>}
                   </div>
                   <div>
-                    <Label htmlFor="profit">Annual Profit ($)</Label>
-                    <Input
-                      id="profit"
-                      type="number"
-                      placeholder="72000"
-                      {...form.register("profit", { valueAsNumber: true })}
-                    />
-                    {form.formState.errors.profit && (
-                      <p className="text-sm text-red-500 mt-1">{form.formState.errors.profit.message}</p>
-                    )}
+                    <Label htmlFor="profit">Annual Profit (TTM) $</Label>
+                    <Input id="profit" type="number" placeholder="72000" {...form.register("profit", { valueAsNumber: true })} />
+                    {form.formState.errors.profit && <p className="text-sm text-red-500 mt-1">{String(form.formState.errors.profit.message)}</p>}
                   </div>
                 </div>
-                <div className="text-sm text-muted-foreground">
-                  <p>
-                    💡 <strong>Tip:</strong> Include all revenue streams and subtract all business expenses for accurate
-                    profit.
-                  </p>
+                <div className="grid md:grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="recurringPct">Recurring Revenue %</Label>
+                    <Input id="recurringPct" type="number" min={0} max={100} placeholder="60" {...form.register("recurringPct", { valueAsNumber: true })} />
+                  </div>
+                  <div>
+                    <Label htmlFor="age">Business Age (years)</Label>
+                    <Input id="age" type="number" placeholder="2" {...form.register("age", { valueAsNumber: true })} />
+                    {form.formState.errors.age && <p className="text-sm text-red-500 mt-1">{String(form.formState.errors.age.message)}</p>}
+                  </div>
                 </div>
               </>
             )}
@@ -331,30 +345,24 @@ export default function ValuationsPage() {
               <>
                 <div className="grid md:grid-cols-2 gap-4">
                   <div>
-                    <Label htmlFor="growth">Growth Rate (%)</Label>
-                    <Input
-                      id="growth"
-                      type="number"
-                      placeholder="25"
-                      {...form.register("growth", { valueAsNumber: true })}
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">Year-over-year revenue growth</p>
-                    {form.formState.errors.growth && (
-                      <p className="text-sm text-red-500 mt-1">{form.formState.errors.growth.message}</p>
-                    )}
+                    <Label htmlFor="growth">Growth Rate % (YoY)</Label>
+                    <Input id="growth" type="number" placeholder="25" {...form.register("growth", { valueAsNumber: true })} />
+                    {form.formState.errors.growth && <p className="text-sm text-red-500 mt-1">{String(form.formState.errors.growth.message)}</p>}
                   </div>
                   <div>
-                    <Label htmlFor="churn">Churn Rate (%)</Label>
-                    <Input
-                      id="churn"
-                      type="number"
-                      placeholder="5"
-                      {...form.register("churn", { valueAsNumber: true })}
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">Monthly customer churn rate</p>
-                    {form.formState.errors.churn && (
-                      <p className="text-sm text-red-500 mt-1">{form.formState.errors.churn.message}</p>
-                    )}
+                    <Label htmlFor="churn">Churn % (monthly)</Label>
+                    <Input id="churn" type="number" placeholder="5" {...form.register("churn", { valueAsNumber: true })} />
+                    {form.formState.errors.churn && <p className="text-sm text-red-500 mt-1">{String(form.formState.errors.churn.message)}</p>}
+                  </div>
+                </div>
+                <div className="grid md:grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="customers">Customers (approx.)</Label>
+                    <Input id="customers" type="number" placeholder="500" {...form.register("customers", { valueAsNumber: true })} />
+                  </div>
+                  <div>
+                    <Label htmlFor="ownerHours">Owner Hours / week</Label>
+                    <Input id="ownerHours" type="number" placeholder="10" {...form.register("ownerHours", { valueAsNumber: true })} />
                   </div>
                 </div>
               </>
@@ -362,32 +370,36 @@ export default function ValuationsPage() {
 
             {step === 3 && (
               <>
-                <div>
-                  <Label>Traffic Channel Mix (%)</Label>
-                  <p className="text-sm text-muted-foreground mb-4">
-                    How do customers find your business? Percentages should add up to 100%.
-                  </p>
-                  <div className="grid grid-cols-2 gap-4">
-                    {CHANNEL_OPTIONS.map((channel) => (
-                      <div key={channel.key}>
-                        <Label htmlFor={channel.key} className="text-sm">
-                          {channel.label}
-                        </Label>
-                        <Input
-                          id={channel.key}
-                          type="number"
-                          min="0"
-                          max="100"
-                          placeholder="0"
-                          value={channelMix[channel.key] || ""}
-                          onChange={(e) => handleChannelChange(channel.key, Number.parseInt(e.target.value) || 0)}
-                        />
-                      </div>
-                    ))}
+                <div className="grid md:grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="sessionsMonthly">Monthly Sessions</Label>
+                    <Input id="sessionsMonthly" type="number" placeholder="25000" {...form.register("sessionsMonthly", { valueAsNumber: true })} />
                   </div>
-                  <div className="mt-2 text-sm text-muted-foreground">
-                    Total: {Object.values(channelMix).reduce((sum, val) => sum + val, 0)}%
+                  <div>
+                    <Label>Traffic Channel Mix (%)</Label>
+                    <p className="text-xs text-muted-foreground mb-2">Should add up to ~100%.</p>
                   </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  {CHANNEL_OPTIONS.map((channel) => (
+                    <div key={channel.key}>
+                      <Label htmlFor={channel.key} className="text-sm">{channel.label}</Label>
+                      <Input
+                        id={channel.key}
+                        type="number"
+                        min={0}
+                        max={100}
+                        placeholder="0"
+                        value={channelMix[channel.key] ?? ""}
+                        onChange={(e) => handleChannelChange(channel.key, Number.parseInt(e.target.value) || 0)}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-2 text-sm text-muted-foreground">
+                  Total: {Object.values(channelMix).reduce((sum, val) => sum + val, 0)}% ·{" "}
+                  Organic: <strong>{organicPct}%</strong> ·{" "}
+                  Top Channel Concentration: <strong>{channelConcentrationPct}%</strong>
                 </div>
               </>
             )}
@@ -396,52 +408,83 @@ export default function ValuationsPage() {
               <>
                 <div className="grid md:grid-cols-2 gap-4">
                   <div>
-                    <Label htmlFor="age">Business Age (years)</Label>
-                    <Input id="age" type="number" placeholder="2" {...form.register("age", { valueAsNumber: true })} />
-                    {form.formState.errors.age && (
-                      <p className="text-sm text-red-500 mt-1">{form.formState.errors.age.message}</p>
-                    )}
-                  </div>
-                  <div>
                     <Label htmlFor="niche">Business Niche</Label>
                     <select
                       id="niche"
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       {...form.register("niche")}
                     >
                       <option value="">Select niche</option>
                       {NICHE_OPTIONS.map((niche) => (
-                        <option key={niche} value={niche}>
-                          {niche}
-                        </option>
+                        <option key={niche} value={niche}>{niche}</option>
                       ))}
                     </select>
-                    {form.formState.errors.niche && (
-                      <p className="text-sm text-red-500 mt-1">{form.formState.errors.niche.message}</p>
-                    )}
+                    {form.formState.errors.niche && <p className="text-sm text-red-500 mt-1">{String(form.formState.errors.niche.message)}</p>}
+                  </div>
+                  <div>
+                    <Label>Technology Stack</Label>
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {TECH_OPTIONS.map((tech) => (
+                        <Badge
+                          key={tech}
+                          variant={selectedTech.includes(tech) ? "default" : "outline"}
+                          className="cursor-pointer hover:bg-primary/80"
+                          onClick={() => {
+                            const updated = selectedTech.includes(tech)
+                              ? selectedTech.filter((t) => t !== tech)
+                              : [...selectedTech, tech]
+                            setSelectedTech(updated)
+                            form.setValue("tech", updated as any)
+                          }}
+                        >
+                          {tech}
+                        </Badge>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
-                <div>
-                  <Label>Technology Stack</Label>
-                  <p className="text-sm text-muted-foreground mb-3">
-                    Select the main technologies used in your business
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {TECH_OPTIONS.map((tech) => (
-                      <Badge
-                        key={tech}
-                        variant={selectedTech.includes(tech) ? "default" : "outline"}
-                        className="cursor-pointer hover:bg-primary/80"
-                        onClick={() => handleTechToggle(tech)}
-                      >
-                        {tech}
-                      </Badge>
-                    ))}
+                <div className="grid md:grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="platformRisk">Platform Risk</Label>
+                    <select
+                      id="platformRisk"
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                      {...form.register("platformRisk")}
+                      defaultValue="medium"
+                    >
+                      <option value="none">None</option>
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                    </select>
                   </div>
-                  {selectedTech.length > 0 && (
-                    <p className="text-sm text-muted-foreground mt-2">Selected: {selectedTech.join(", ")}</p>
-                  )}
+                  <div>
+                    <Label htmlFor="supplierConcentrationPct">Top Supplier Concentration %</Label>
+                    <Input id="supplierConcentrationPct" type="number" min={0} max={100}
+                      placeholder="20" {...form.register("supplierConcentrationPct", { valueAsNumber: true })} />
+                  </div>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="customerConcentrationPct">Top 3 Customers % of Revenue</Label>
+                    <Input id="customerConcentrationPct" type="number" min={0} max={100}
+                      placeholder="35" {...form.register("customerConcentrationPct", { valueAsNumber: true })} />
+                  </div>
+                  <div>
+                    <Label htmlFor="nicheDurability">Niche Durability (1–5)</Label>
+                    <Input id="nicheDurability" type="number" min={1} max={5}
+                      {...form.register("nicheDurability", { valueAsNumber: true })} />
+                  </div>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="brandStrength">Brand Strength (1–5)</Label>
+                    <Input id="brandStrength" type="number" min={1} max={5}
+                      {...form.register("brandStrength", { valueAsNumber: true })} />
+                  </div>
                 </div>
               </>
             )}
@@ -453,22 +496,10 @@ export default function ValuationsPage() {
             </Button>
 
             {step < totalSteps ? (
-              <Button type="button" onClick={nextStep}>
-                Next Step
-              </Button>
+              <Button type="button" onClick={nextStep}>Next Step</Button>
             ) : (
               <Button type="submit" disabled={isLoading}>
-                {isLoading ? (
-                  <>
-                    <Calculator className="mr-2 h-4 w-4 animate-spin" />
-                    Calculating...
-                  </>
-                ) : (
-                  <>
-                    <Calculator className="mr-2 h-4 w-4" />
-                    Get Valuation
-                  </>
-                )}
+                {isLoading ? (<><Calculator className="mr-2 h-4 w-4 animate-spin" /> Calculating...</>) : (<><Calculator className="mr-2 h-4 w-4" /> Get Valuation</>)}
               </Button>
             )}
           </div>
