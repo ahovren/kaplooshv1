@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
+import { z } from "zod"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -12,14 +13,12 @@ import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Calculator, TrendingUp, DollarSign, Users, Code } from "lucide-react"
-import { createValuationSchema, type CreateValuation } from "@/lib/schemas"
+import { Calculator, TrendingUp, DollarSign, Users, Code, Mail } from "lucide-react"
+import { createValuationSchema as externalSchema, type CreateValuation } from "@/lib/schemas"
 import { formatCurrency } from "@/lib/utils"
 
 const TECH_OPTIONS = ["React","Vue.js","Angular","Next.js","Node.js","Python","Django","Flask","Ruby on Rails","PHP","Laravel","WordPress","Shopify","WooCommerce","PostgreSQL","MySQL","MongoDB","Redis","AWS","Google Cloud","Vercel"]
-
 const NICHE_OPTIONS = ["SaaS","E-commerce","Content/Media","Marketplace","Mobile App","Newsletter","Affiliate","Dropshipping","Education","Healthcare","Fintech"]
-
 const CHANNEL_OPTIONS = [
   { key: "organic", label: "Organic Search" },
   { key: "paid", label: "Paid Advertising" },
@@ -31,7 +30,7 @@ const CHANNEL_OPTIONS = [
   { key: "other", label: "Other" },
 ]
 
-// extend your form type with the extra fields your API expects
+// ---------- Types ----------
 type FormValues = CreateValuation & {
   recurringPct: number
   sessionsMonthly: number
@@ -42,15 +41,187 @@ type FormValues = CreateValuation & {
   nicheDurability: number
   brandStrength: number
   platformRisk: "none" | "low" | "medium" | "high"
+  // EBITDA inputs
+  ebitdaTTM?: number
+  niTTM?: number
+  interestTTM?: number
+  taxesTTM?: number
+  depreciationTTM?: number
+  amortizationTTM?: number
+  ownerCompAddback?: number
+  nonRecurringAddbacks?: number
+  otherAddbacks?: number
 }
 
+// ---------- Fallback schema ----------
+const FALLBACK_SCHEMA = z.object({
+  revenue: z.coerce.number().nonnegative().default(0),
+  profit: z.coerce.number().nonnegative().optional(),
+  growth: z.coerce.number().default(0),
+  churn: z.coerce.number().min(0).max(100).default(0),
+  channelMix: z.record(z.string(), z.coerce.number().min(0).max(100)).default({}),
+  age: z.coerce.number().min(0).max(100).default(0),
+  niche: z.string().optional().default(""),
+  tech: z.array(z.string()).default([]),
+})
+
+const BASE_SCHEMA: z.ZodTypeAny = externalSchema ?? FALLBACK_SCHEMA
 const DRAFT_KEY = "valuation:draft:v1"
 
+// --- helpers ---
+async function safeJson(res: Response) {
+  const ct = res.headers.get("content-type") || ""
+  if (ct.includes("application/json")) return res.json()
+  const text = await res.text()
+  return { ok: false, error: text?.slice(0, 300) || "Non-JSON response" }
+}
+
+// Advice generator
+type Advice = { title: string; detail: string }
+function buildAdvice(opts: {
+  inputs?: Partial<{
+    recurringPct: number
+    churn: number
+    growth: number
+    profit: number
+    ebitdaTTM: number
+    ownerHours: number
+    nicheDurability: number
+    brandStrength: number
+    supplierConcentrationPct?: number
+    customerConcentrationPct?: number
+    platformRisk?: "none" | "low" | "medium" | "high"
+    sessionsMonthly: number
+  }>
+  channelMix?: Record<string, number>
+  valuation?: { multiple: number; basis: "ebitda" | "profit" | "revenue" }
+}): Advice[] {
+  const tips: Advice[] = []
+  const i = opts.inputs ?? {}
+  const mix = opts.channelMix ?? {}
+  const organic = Number(mix.organic ?? 0)
+  const topChannel = Math.max(0, ...Object.values(mix).map(Number))
+
+  if ((opts.valuation?.basis ?? "revenue") !== "ebitda" && (i.ebitdaTTM ?? 0) <= 0) {
+    tips.push({
+      title: "Turn EBITDA positive (normalized)",
+      detail:
+        "Trim low-ROI spend, re-price long-tail customers, and include add-backs (owner pay, one-time costs) to show normalized EBITDA."
+    })
+  } else if ((i.ebitdaTTM ?? 0) > 0) {
+    tips.push({
+      title: "Lift operating margin 3–5 pts",
+      detail:
+        "Negotiate vendor contracts, remove zombie tools, and nudge pricing. Small margin gains often move the multiple."
+    })
+  }
+
+  if ((i.recurringPct ?? 0) < 50) {
+    tips.push({
+      title: "Increase recurring revenue share",
+      detail:
+        "Add subscriptions/maintenance or annual prepay. Moving from 30% → 50% recurring meaningfully lifts valuation."
+    })
+  }
+
+  if ((i.churn ?? 0) > 5) {
+    tips.push({
+      title: "Reduce churn with simple retention loops",
+      detail:
+        "Onboarding nudges, annual plans with discount, usage alerts, and save-flows expand LTV and raise multiples."
+    })
+  }
+
+  if ((i.growth ?? 0) < 15) {
+    tips.push({
+      title: "Reignite growth to 15–25%+ YoY",
+      detail:
+        "Focus on one scalable channel at a time (SEO pages, partner referrals, or disciplined paid with CAC guardrails)."
+    })
+  }
+
+  if (organic < 30) {
+    tips.push({
+      title: "Raise organic traffic share",
+      detail:
+        "Ship programmatic SEO/comparison pages and docs. Capture non-brand demand to rely less on paid/social."
+    })
+  }
+
+  if (topChannel >= 60) {
+    tips.push({
+      title: "Reduce channel concentration",
+      detail:
+        "Aim for 50/30/20 across 2–3 channels. Diversification cuts a common diligence risk haircut."
+    })
+  }
+
+  if ((i.customerConcentrationPct ?? 0) >= 40) {
+    tips.push({
+      title: "Lower customer concentration risk",
+      detail:
+        "Cap any single customer to ≤25–30% and backfill with long-tail accounts; document pipeline to show resilience."
+    })
+  }
+
+  if ((i.supplierConcentrationPct ?? 0) >= 40) {
+    tips.push({
+      title: "Add a backup supplier/integration",
+      detail:
+        "Qualify a secondary vendor and keep switching costs low. Single-vendor fragility is often discounted."
+    })
+  }
+
+  if ((i.platformRisk ?? "medium") === "medium" || (i.platformRisk ?? "medium") === "high") {
+    tips.push({
+      title: "Lower platform risk",
+      detail:
+        "Abstract dependencies (API fallbacks, multi-platform deploys) and document a migration path."
+    })
+  }
+
+  if ((i.ownerHours ?? 0) > 10) {
+    tips.push({
+      title: "Reduce owner hours to <10/week",
+      detail:
+        "Create SOPs, weekly metrics, and delegate to contractors/VAs. Less owner dependency = smoother handoff."
+    })
+  }
+
+  if ((i.brandStrength ?? 3) < 4) {
+    tips.push({
+      title: "Strengthen brand proof",
+      detail:
+        "Collect case studies, publish an ROI calculator, add trust badges/reviews to lift perceived moat."
+    })
+  }
+
+  if ((i.nicheDurability ?? 3) < 4) {
+    tips.push({
+      title: "Target more durable sub-niches",
+      detail:
+        "Lean into regulated or tooling-heavy segments where switching costs and compliance lock-in are higher."
+    })
+  }
+
+  if ((i.sessionsMonthly ?? 0) < 30000) {
+    tips.push({
+      title: "Grow to 30–50k monthly sessions",
+      detail:
+        "Ship 3–5 evergreen landing pages per month and automate internal linking; scale content before ramping paid."
+    })
+  }
+
+  return tips.slice(0, 8)
+}
+
 export default function ValuationsPage() {
+  // Steps: 1-4 wizard, 5 email gate, 6 results
+  const FORM_STEPS = 4
   const [step, setStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
   const [valuation, setValuation] = useState<{
-    low: number; mid: number; high: number; multiple: number; basis: "profit"|"revenue"; confidence: number
+    low: number; mid: number; high: number; multiple: number; basis: "ebitda"|"profit"|"revenue"; confidence: number
   } | null>(null)
   const [selectedTech, setSelectedTech] = useState<string[]>([])
   const [channelMix, setChannelMix] = useState<Record<string, number>>({})
@@ -59,15 +230,20 @@ export default function ValuationsPage() {
   const [emailError, setEmailError] = useState<string | null>(null)
   const [emailSuccess, setEmailSuccess] = useState<string | null>(null)
   const [lastInputs, setLastInputs] = useState<FormValues | null>(null)
+  const [persistId, setPersistId] = useState<string | null>(null)
 
   const form = useForm<FormValues>({
-    resolver: zodResolver(createValuationSchema as any),
+    resolver: zodResolver(BASE_SCHEMA),
     defaultValues: {
       revenue: 0, profit: 0, growth: 0, churn: 0, channelMix: {}, age: 0, niche: "", tech: [],
       recurringPct: 0, sessionsMonthly: 0, ownerHours: 0, customers: 0,
       supplierConcentrationPct: 0, customerConcentrationPct: 0,
       nicheDurability: 3, brandStrength: 3, platformRisk: "medium",
+      ebitdaTTM: undefined, niTTM: undefined, interestTTM: undefined, taxesTTM: undefined,
+      depreciationTTM: undefined, amortizationTTM: undefined,
+      ownerCompAddback: 0, nonRecurringAddbacks: 0, otherAddbacks: 0,
     },
+    mode: "onSubmit",
   })
 
   // restore any draft
@@ -77,7 +253,7 @@ export default function ValuationsPage() {
       if (raw) {
         const data = JSON.parse(raw)
         Object.entries(data.form || {}).forEach(([k, v]) => {
-          // @ts-ignore
+          // @ts-expect-error dynamic set
           form.setValue(k, v)
         })
         if (Array.isArray(data.selectedTech)) setSelectedTech(data.selectedTech)
@@ -89,24 +265,31 @@ export default function ValuationsPage() {
     } catch {}
   }, [form])
 
-  const totalSteps = 4
-  const progress = (step / totalSteps) * 100
+  const progress = (Math.min(step, FORM_STEPS) / FORM_STEPS) * 100
   const organicPct = channelMix.organic || 0
   const channelConcentrationPct = useMemo(() => {
     const vals = Object.values(channelMix)
     return vals.length ? Math.max(...vals) : 0
   }, [channelMix])
 
-  const handleTechToggle = (tech: string) => {
-    const updated = selectedTech.includes(tech) ? selectedTech.filter((t) => t !== tech) : [...selectedTech, tech]
-    setSelectedTech(updated)
-    form.setValue("tech", updated as any)
-  }
+  const nextStep = () => setStep((s) => Math.min(s + 1, FORM_STEPS))
+  const prevStep = () => setStep((s) => Math.max(s - 1, 1))
+  const isValidEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
 
   const handleChannelChange = (channel: string, value: number) => {
     const updated = { ...channelMix, [channel]: value }
     setChannelMix(updated)
     form.setValue("channelMix", updated as any)
+  }
+
+  // Guard submit so it only runs on step 4 (avoids skipping EBITDA)
+  const handleFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (step < FORM_STEPS) {
+      nextStep()
+      return
+    }
+    form.handleSubmit(onSubmit)()
   }
 
   const onSubmit = async (data: FormValues) => {
@@ -115,9 +298,26 @@ export default function ValuationsPage() {
     setEmailSuccess(null)
 
     try {
+      // derive EBITDA if user didn’t enter it
+      const rawEBITDA =
+        (data.ebitdaTTM ??
+          ((data.niTTM ?? 0) +
+            (data.interestTTM ?? 0) +
+            (data.taxesTTM ?? 0) +
+            (data.depreciationTTM ?? 0) +
+            (data.amortizationTTM ?? 0))) || 0
+
+      const addbacks =
+        (data.ownerCompAddback ?? 0) +
+        (data.nonRecurringAddbacks ?? 0) +
+        (data.otherAddbacks ?? 0)
+
+      const normalizedEBITDA = Math.max(0, rawEBITDA + addbacks)
+
       const payload = {
         revenueTTM: Number(data.revenue || 0),
         profitTTM: Number(data.profit || 0) || undefined,
+        ebitdaTTM: normalizedEBITDA || undefined,
         growthPct: Number(data.growth || 0),
         recurringPct: Number(data.recurringPct || 0),
         ageYears: Number(data.age || 0),
@@ -134,18 +334,20 @@ export default function ValuationsPage() {
         brandStrength: Number(data.brandStrength || 3) as 1|2|3|4|5,
       }
 
+      // 1) Calculate
       const res = await fetch("/api/valuation", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
-      const json = await res.json()
+      const json = await safeJson(res)
       if (!res.ok || !json?.ok) throw new Error(json?.error || "Failed to calculate")
 
       const r = json.result as {
         valuation: { low:number; mid:number; high:number }
-        multiple:number; basis:"profit"|"revenue"; confidence:number
+        multiple:number; basis:"ebitda"|"profit"|"revenue"; confidence:number
       }
+
       setValuation({
         low: r.valuation.low,
         mid: r.valuation.mid,
@@ -154,57 +356,87 @@ export default function ValuationsPage() {
         basis: r.basis,
         confidence: r.confidence,
       })
-      setLastInputs(data)
+      setLastInputs({ ...data, ebitdaTTM: normalizedEBITDA })
+
+      // 2) Persist the run, capture id
+      try {
+        const persistRes = await fetch("/api/valuations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            inputs: { ...(data || {}), ebitdaTTM: normalizedEBITDA, channelMix: { ...(channelMix || {}) } },
+            calc: {
+              valuation: r.valuation,
+              multiple: r.multiple,
+              basis: r.basis,
+              confidence: r.confidence,
+            },
+            email: null,
+            userId: null,
+            userAgent: typeof navigator !== "undefined" ? navigator.userAgent : null,
+            requestedAt: new Date().toISOString(),
+          }),
+        })
+        const persistJson = await safeJson(persistRes)
+        if (persistRes.ok && persistJson?.ok && persistJson?.id) {
+          setPersistId(persistJson.id as string)
+        }
+      } catch (persistErr) {
+        console.warn("Failed to persist valuation:", persistErr)
+      }
+
+      // Go to email gate
       setStep(5)
       try { localStorage.removeItem(DRAFT_KEY) } catch {}
-    } catch (error) {
+    } catch (error: any) {
       console.error("Valuation error:", error)
+      setEmailError(error?.message || "Something went wrong running the valuation.")
     } finally {
       setIsLoading(false)
     }
   }
 
-  const nextStep = () => setStep((s) => Math.min(s + 1, totalSteps))
-  const prevStep = () => setStep((s) => Math.max(s - 1, 1))
-
-  const isValidEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
-
-  const sendEmail = async () => {
+  // ---- Email Gate (Step 5) ----
+  const proceedAfterEmail = async () => {
     setEmailError(null)
-    setEmailSuccess(null)
     if (!email || !isValidEmail(email)) {
-      setEmailError("Please enter a valid email address.")
+      setEmailError("Please enter a valid email address to view your valuation.")
       return
     }
-    if (!valuation) {
-      setEmailError("No valuation to send yet.")
-      return
-    }
-    setEmailSending(true)
     try {
-      const payload = {
-        email,
-        valuation,
-        inputs: lastInputs ?? form.getValues(),
+      if (persistId) {
+        await fetch(`/api/valuations/${persistId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        })
+      } else {
+        await fetch("/api/valuations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            inputs: lastInputs ? { ...lastInputs, channelMix } : { channelMix },
+            calc: valuation
+              ? { valuation: { low: valuation.low, mid: valuation.mid, high: valuation.high }, multiple: valuation.multiple, basis: valuation.basis, confidence: valuation.confidence }
+              : null,
+            email,
+            requestedAt: new Date().toISOString(),
+          }),
+        })
       }
-      const res = await fetch("/api/valuation/email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      })
-      const json = await res.json()
-      if (!res.ok || !json?.ok) throw new Error(json?.error || "Failed to send email")
-      setEmailSuccess("Sent! Check your inbox for your valuation.")
-    } catch (e: any) {
-      console.error(e)
-      setEmailError("We couldn't send the email right now. Please try again.")
-    } finally {
-      setEmailSending(false)
-    }
+    } catch {}
+    setStep(6)
   }
 
-  // Results view
-  if (step === 5 && valuation) {
+  const handleTechToggle = (tech: string) => {
+    const updated = selectedTech.includes(tech) ? selectedTech.filter((t) => t !== tech) : [...selectedTech, tech]
+    setSelectedTech(updated)
+    form.setValue("tech", updated as any)
+  }
+
+  // ---- Results (Step 6) ----
+  if (step === 6 && valuation) {
+    const tips = buildAdvice({ inputs: lastInputs ?? undefined, channelMix, valuation })
     return (
       <div className="container mx-auto px-4 py-8 max-w-4xl">
         <div className="text-center mb-8">
@@ -245,31 +477,27 @@ export default function ValuationsPage() {
 
             <Separator className="my-6" />
 
-            {/* Email results section */}
+            {/* Advice block */}
             <div className="mt-4">
-              <h3 className="font-semibold mb-2">Email these results</h3>
+              <h3 className="font-semibold mb-2">Ways to increase your valuation</h3>
               <p className="text-sm text-muted-foreground mb-3">
-                Enter your email and we’ll send a summary of your valuation.
+                Based on your inputs, here are the highest-leverage moves that usually lift the multiple or change the basis.
               </p>
-              <div className="flex gap-2 max-w-md">
-                <Input
-                  type="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-                <Button onClick={sendEmail} disabled={emailSending}>
-                  {emailSending ? "Sending..." : "Send"}
-                </Button>
-              </div>
-              {emailError && (
-                <Alert variant="destructive" className="mt-3">
-                  <AlertDescription>{emailError}</AlertDescription>
-                </Alert>
-              )}
-              {emailSuccess && (
-                <Alert className="mt-3">
-                  <AlertDescription>{emailSuccess}</AlertDescription>
+
+              {tips.length ? (
+                <div className="grid gap-3">
+                  {tips.map((t, idx) => (
+                    <div key={idx} className="rounded-lg border p-3">
+                      <div className="font-medium">{t.title}</div>
+                      <div className="text-sm text-muted-foreground">{t.detail}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <Alert>
+                  <AlertDescription>
+                    Your fundamentals already look strong. Keep compounding growth and documenting playbooks to de-risk the handoff.
+                  </AlertDescription>
                 </Alert>
               )}
             </div>
@@ -279,7 +507,42 @@ export default function ValuationsPage() {
     )
   }
 
-  // Wizard
+  // ---- Email Gate (Step 5 view) ----
+  if (step === 5 && valuation) {
+    return (
+      <div className="container mx-auto px-4 py-16 max-w-xl">
+        <Card>
+          <CardHeader className="text-center">
+            <CardTitle className="text-2xl flex items-center justify-center gap-2">
+              <Mail className="h-5 w-5" /> See your valuation
+            </CardTitle>
+            <CardDescription>Enter your email to view the results.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex gap-2">
+              <Input
+                type="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <Button onClick={proceedAfterEmail}>Continue</Button>
+            </div>
+            {emailError && (
+              <Alert variant="destructive" className="mt-3">
+                <AlertDescription>{emailError}</AlertDescription>
+              </Alert>
+            )}
+            <p className="text-xs text-muted-foreground mt-3">
+              We’ll also send a copy of the valuation to your inbox.
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  // ---- Wizard (Steps 1–4) ----
   return (
     <div className="container mx-auto px-4 py-8 max-w-2xl">
       <div className="text-center mb-8">
@@ -289,30 +552,31 @@ export default function ValuationsPage() {
 
       <div className="mb-8">
         <div className="flex justify-between text-sm text-muted-foreground mb-2">
-          <span>Step {step} of {totalSteps}</span>
+          <span>Step {step} of {FORM_STEPS}</span>
           <span>{Math.round(progress)}% Complete</span>
         </div>
         <Progress value={progress} className="h-2" />
       </div>
 
-      <form onSubmit={form.handleSubmit(onSubmit)}>
+      <form onSubmit={handleFormSubmit}>
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               {step === 1 && (<><DollarSign className="h-5 w-5" /> Financial Metrics</>)}
               {step === 2 && (<><TrendingUp className="h-5 w-5" /> Growth & Performance</>)}
               {step === 3 && (<><Users className="h-5 w-5" /> Traffic & Channels</>)}
-              {step === 4 && (<><Code className="h-5 w-5" /> Business Details</>)}
+              {step === 4 && (<><Code className="h-5 w-5" /> Business Details + EBITDA</>)}
             </CardTitle>
             <CardDescription>
               {step === 1 && "Tell us about your business revenue and profitability"}
               {step === 2 && "Share growth, recurring share, and retention metrics"}
               {step === 3 && "How customers find you + your traffic scale"}
-              {step === 4 && "Final risk & business details"}
+              {step === 4 && "Final risk & tech details, plus optional EBITDA add-backs"}
             </CardDescription>
           </CardHeader>
 
           <CardContent className="space-y-6">
+            {/* Step 1 */}
             {step === 1 && (
               <>
                 <div className="grid md:grid-cols-2 gap-4">
@@ -341,6 +605,7 @@ export default function ValuationsPage() {
               </>
             )}
 
+            {/* Step 2 */}
             {step === 2 && (
               <>
                 <div className="grid md:grid-cols-2 gap-4">
@@ -368,6 +633,7 @@ export default function ValuationsPage() {
               </>
             )}
 
+            {/* Step 3 */}
             {step === 3 && (
               <>
                 <div className="grid md:grid-cols-2 gap-4">
@@ -404,6 +670,7 @@ export default function ValuationsPage() {
               </>
             )}
 
+            {/* Step 4 */}
             {step === 4 && (
               <>
                 <div className="grid md:grid-cols-2 gap-4">
@@ -429,13 +696,7 @@ export default function ValuationsPage() {
                           key={tech}
                           variant={selectedTech.includes(tech) ? "default" : "outline"}
                           className="cursor-pointer hover:bg-primary/80"
-                          onClick={() => {
-                            const updated = selectedTech.includes(tech)
-                              ? selectedTech.filter((t) => t !== tech)
-                              : [...selectedTech, tech]
-                            setSelectedTech(updated)
-                            form.setValue("tech", updated as any)
-                          }}
+                          onClick={() => handleTechToggle(tech)}
                         >
                           {tech}
                         </Badge>
@@ -486,6 +747,66 @@ export default function ValuationsPage() {
                       {...form.register("brandStrength", { valueAsNumber: true })} />
                   </div>
                 </div>
+
+                <Separator className="my-2" />
+                <div className="space-y-3">
+                  <Label className="text-base">EBITDA (TTM)</Label>
+                  <p className="text-sm text-muted-foreground">
+                    If you know your EBITDA, enter it below — or expand the helper to compute it and add normalizing add-backs.
+                  </p>
+
+                  <div className="grid md:grid-cols-2 gap-4">
+                    <div>
+                      <Label htmlFor="ebitdaTTM">EBITDA (TTM) $ (optional)</Label>
+                      <Input id="ebitdaTTM" type="number"
+                        placeholder="72000" {...form.register("ebitdaTTM", { valueAsNumber: true })} />
+                    </div>
+                  </div>
+
+                  <details className="rounded-md border p-3">
+                    <summary className="cursor-pointer text-sm font-medium">Help me compute EBITDA</summary>
+                    <div className="grid md:grid-cols-2 gap-4 mt-3">
+                      <div>
+                        <Label htmlFor="niTTM">Net Income (TTM) $</Label>
+                        <Input id="niTTM" type="number" {...form.register("niTTM", { valueAsNumber: true })} />
+                      </div>
+                      <div>
+                        <Label htmlFor="interestTTM">Interest (TTM) $</Label>
+                        <Input id="interestTTM" type="number" {...form.register("interestTTM", { valueAsNumber: true })} />
+                      </div>
+                      <div>
+                        <Label htmlFor="taxesTTM">Taxes (TTM) $</Label>
+                        <Input id="taxesTTM" type="number" {...form.register("taxesTTM", { valueAsNumber: true })} />
+                      </div>
+                      <div>
+                        <Label htmlFor="depreciationTTM">Depreciation (TTM) $</Label>
+                        <Input id="depreciationTTM" type="number" {...form.register("depreciationTTM", { valueAsNumber: true })} />
+                      </div>
+                      <div>
+                        <Label htmlFor="amortizationTTM">Amortization (TTM) $</Label>
+                        <Input id="amortizationTTM" type="number" {...form.register("amortizationTTM", { valueAsNumber: true })} />
+                      </div>
+                    </div>
+                  </details>
+
+                  <details className="rounded-md border p-3">
+                    <summary className="cursor-pointer text-sm font-medium">Add-backs (normalize earnings)</summary>
+                    <div className="grid md:grid-cols-3 gap-4 mt-3">
+                      <div>
+                        <Label htmlFor="ownerCompAddback">Owner/Officer Comp Add-back $</Label>
+                        <Input id="ownerCompAddback" type="number" {...form.register("ownerCompAddback", { valueAsNumber: true })} />
+                      </div>
+                      <div>
+                        <Label htmlFor="nonRecurringAddbacks">One-time / Non-recurring $</Label>
+                        <Input id="nonRecurringAddbacks" type="number" {...form.register("nonRecurringAddbacks", { valueAsNumber: true })} />
+                      </div>
+                      <div>
+                        <Label htmlFor="otherAddbacks">Other Add-backs $</Label>
+                        <Input id="otherAddbacks" type="number" {...form.register("otherAddbacks", { valueAsNumber: true })} />
+                      </div>
+                    </div>
+                  </details>
+                </div>
               </>
             )}
           </CardContent>
@@ -495,8 +816,8 @@ export default function ValuationsPage() {
               Previous
             </Button>
 
-            {step < totalSteps ? (
-              <Button type="button" onClick={nextStep}>Next Step</Button>
+            {step < FORM_STEPS ? (
+              <Button type="submit">Next Step</Button>
             ) : (
               <Button type="submit" disabled={isLoading}>
                 {isLoading ? (<><Calculator className="mr-2 h-4 w-4 animate-spin" /> Calculating...</>) : (<><Calculator className="mr-2 h-4 w-4" /> Get Valuation</>)}

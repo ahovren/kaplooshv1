@@ -45,7 +45,7 @@ export default function AboutPage() {
             <div>
               <h3 className="text-lg font-semibold mb-3">Fair Valuations</h3>
               <p className="text-muted-foreground">
-                Our proprietary valuation algorithm provides accurate, market-based pricing for online businesses.
+                Fair valuation algorithms provides accurate, market-based pricing for online businesses.
               </p>
             </div>
           </div>
@@ -54,12 +54,10 @@ export default function AboutPage() {
         <section>
           <h2 className="text-2xl font-semibold mb-6">Our Story</h2>
           <p className="text-lg leading-relaxed text-muted-foreground mb-4">
-            Founded in 2024 by a team of serial entrepreneurs who experienced firsthand the challenges of buying and
-            selling online businesses, Kaploosh was born from the need for a more transparent and efficient marketplace.
+            Founded in 2025 by Aiden Hovren, Kaploosh was created to address the inefficiencies and lack of transparency in the online business acquisition market. Traditional brokerage models often leave buyers and sellers frustrated by hidden fees, opaque valuations, and slow processes. Kaploosh offers a modern alternative - an integrated marketplace that emphasizes accuracy, speed, and fairness.
           </p>
           <p className="text-lg leading-relaxed text-muted-foreground">
-            After facilitating over $50M in business transactions and helping hundreds of entrepreneurs achieve their
-            goals, we continue to innovate and improve the business acquisition experience for our growing community.
+            Our platform combines fair valuations, flexible pricing structures, and a secure transaction hub with something most marketplaces overlook: ongoing post-acquisition support. Beyond the close, Kaploosh takes on an advisory role to help new owners integrate, operate, and grow the businesses they acquire. This ensures that both buyers and sellers are set up for long-term success, not just a one-time transaction. What other marketplace gives you all the tools to scale post acquisition?
           </p>
         </section>
 
