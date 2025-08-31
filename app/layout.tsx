@@ -35,6 +35,7 @@ export const metadata: Metadata = {
     description:
       "The premier marketplace for buying and selling profitable online businesses.",
   },
+  // 🔒 a11y / UX polish
   themeColor: [
     { media: "(prefers-color-scheme: dark)", color: "#0b0b0c" },
     { color: "#ffffff" },
@@ -44,6 +45,7 @@ export const metadata: Metadata = {
 
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID
 
+// 👇 async layout so we can await headers()
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const isProd = process.env.NODE_ENV === "production"
   const nonce = (await headers()).get("x-nonce") ?? undefined
@@ -60,6 +62,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <Navbar />
           </Suspense>
 
+          {/* main content anchor for skip links */}
           <main id="content" className="flex-1">
             {children}
           </main>

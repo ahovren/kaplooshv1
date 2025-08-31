@@ -1,17 +1,21 @@
+// app/api/contact/route.ts
+// Keep this route on the Node runtime so our tiny in-memory limiter works reliably.
 export const runtime = "nodejs"
 
 import { NextResponse } from "next/server"
 import { Resend } from "resend"
 
-
+// ——— env + mailer ———
 const RESEND_KEY = process.env.RESEND_API_KEY
 const CONTACT_TO = process.env.CONTACT_TO
 const CONTACT_FROM = process.env.CONTACT_FROM
 const TURNSTILE_SECRET = process.env.TURNSTILE_SECRET_KEY
+// Set CONTACT_REQUIRE_TURNSTILE=false if you want to skip Turnstile enforcement here.
 const REQUIRE_TURNSTILE = (process.env.CONTACT_REQUIRE_TURNSTILE ?? "true").toLowerCase() === "true"
 
 const resend = RESEND_KEY ? new Resend(RESEND_KEY) : null
 
+// ——— tiny per-process rate limiter (best-effort) ———
 type Hit = { count: number; resetAt: number }
 const WINDOW_MS = 60_000 // 60s
 const MAX_HITS = 1       // 1 req/min per IP
@@ -57,6 +61,7 @@ function rateHeaders(meta: { remaining: number; resetAt: number }) {
 // ——— utils ———
 function sanitize(s: unknown) {
   if (typeof s !== "string") return ""
+  // strip control chars, trim, and cap length defensively later
   return s.replace(/[\u0000-\u001F]+/g, "").trim()
 }
 
@@ -65,7 +70,7 @@ function isValidEmail(e: string) {
 }
 
 async function verifyTurnstile(ts: string | undefined, req: Request) {
-  if (!REQUIRE_TURNSTILE || !TURNSTILE_SECRET) return true
+  if (!REQUIRE_TURNSTILE || !TURNSTILE_SECRET) return true // not enforced
   if (!ts) return false
   try {
     const form = new URLSearchParams()
@@ -86,6 +91,7 @@ async function verifyTurnstile(ts: string | undefined, req: Request) {
   }
 }
 
+// ——— handlers ———
 export async function POST(req: Request) {
   const ip = ipFrom(req)
   const rl = rateLimit(ip)
@@ -93,6 +99,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Too many requests" }, { status: 429, headers: rateHeaders(rl) })
   }
 
+  // env sanity
   if (!resend || !CONTACT_FROM || !CONTACT_TO) {
     return NextResponse.json({ ok: false, error: "Server is misconfigured" }, { status: 500, headers: rateHeaders(rl) })
   }
@@ -102,10 +109,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400, headers: rateHeaders(rl) })
   }
 
+  // honeypot: if filled, pretend success
   if (typeof body.honey === "string" && body.honey.length > 0) {
     return NextResponse.json({ ok: true }, { headers: rateHeaders(rl) })
   }
 
+  // extract + sanitize + cap length
   const name = sanitize(body.name).slice(0, 100)
   const email = sanitize(body.email).slice(0, 254)
   const message = sanitize(body.message).slice(0, 5000)
@@ -118,6 +127,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Invalid email" }, { status: 400, headers: rateHeaders(rl) })
   }
 
+  // optional Turnstile enforcement
   const human = await verifyTurnstile(ts, req)
   if (!human) {
     return NextResponse.json({ ok: false, error: "Verification failed" }, { status: 403, headers: rateHeaders(rl) })
@@ -127,8 +137,8 @@ export async function POST(req: Request) {
   const text = `Name: ${name}\nEmail: ${email}\nIP: ${ip}\n\nMessage:\n${message}`
 
   const { error } = await resend.emails.send({
-    from: CONTACT_FROM,      
-    to: CONTACT_TO,           
+    from: CONTACT_FROM,        // e.g. no-reply@mailer.kaploosh.com (verified domain)
+    to: CONTACT_TO,            // e.g. support@kaploosh.com
     replyTo: email,
     subject,
     text,
@@ -143,6 +153,7 @@ export async function POST(req: Request) {
   return NextResponse.json({ ok: true }, { headers: rateHeaders(rl) })
 }
 
+// Only allow POST (avoid leaving a “ping me” GET)
 export async function GET() {
   return NextResponse.json({ ok: false, error: "Method Not Allowed" }, { status: 405 })
 }

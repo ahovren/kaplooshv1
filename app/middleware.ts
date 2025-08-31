@@ -106,12 +106,10 @@ export function middleware(req: NextRequest) {
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin")
   res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 
-  // Expose nonce for <Script nonce={...}>
   res.headers.set("x-nonce", nonce)
   return res
 }
 
-// Skip static assets and Next internals
 export const config = {
   matcher: [
     "/((?!_next/|.*\\.(?:js|css|png|jpg|jpeg|gif|svg|ico|webp|woff2?)$).*)",

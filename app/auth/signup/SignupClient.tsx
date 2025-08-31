@@ -14,7 +14,7 @@ import Link from "next/link"
 import { useMemo, useState } from "react"
 import { Eye, EyeOff, Mail } from "lucide-react"
 import { useSearchParams, useRouter } from "next/navigation"
-
+// import type { CheckedState } from "@radix-ui/react-checkbox"
 import { getFirebase } from "@/lib/firebase"
 import {
   createUserWithEmailAndPassword,
@@ -342,8 +342,10 @@ export default function SignupClient() {
             <div className="flex items-center space-x-2">
               <Checkbox
                 id="acceptTerms"
-                checked={!!acceptTerms}
-                onCheckedChange={(checked) => setValue("acceptTerms", Boolean(checked))}
+                checked={watch("acceptTerms")}
+                onCheckedChange={(checked: boolean) =>
+                  setValue("acceptTerms", checked)
+                }
               />
               <Label htmlFor="acceptTerms" className="text-sm">
                 I agree to the{" "}

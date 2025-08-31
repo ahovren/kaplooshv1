@@ -13,6 +13,7 @@ export default function Analytics() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
+  // Stable query string for deps
   const search = useMemo(() => searchParams?.toString() ?? "", [searchParams]);
   const GA_ID = process.env.NEXT_PUBLIC_GA_ID;
 

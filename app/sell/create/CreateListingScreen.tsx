@@ -898,43 +898,56 @@ export default function CreateListingScreen() {
 
       {/* Agreement Modal */}
       <Dialog open={showAgreement} onOpenChange={(o) => !isSubmitting && setShowAgreement(o)}>
-        <DialogContent className="sm:max-w-xl md:max-w-2xl p-0 overflow-hidden">
-          <DialogHeader className="px-6 pt-5">
-            <DialogTitle>Kaploosh – Seller Broker Agreement</DialogTitle>
-          </DialogHeader>
+        <DialogContent className="w-[95vw] max-w-4xl p-0 overflow-hidden">
+          {/* Flex column that fills a bounded height */}
+          <div className="flex h-[85vh] flex-col">
+            {/* Sticky header */}
+            <DialogHeader className="sticky top-0 z-10 border-b bg-background px-6 py-4">
+              <DialogTitle>Kaploosh – Seller Broker Agreement</DialogTitle>
+            </DialogHeader>
 
-          <div className="px-6 pb-4 space-y-4">
-            <div className="max-h=[60vh] overflow-y-auto rounded-md border bg-muted/30 p-3 text-sm whitespace-pre-line">
-              {AGREEMENT_TEXT}
-            </div>
-
-            <div className="space-y-3">
-              <div className="flex items-center space-x-2">
-                <Checkbox id="agree" checked={agreementChecked} onCheckedChange={(v) => setAgreementChecked(Boolean(v))} />
-                <Label htmlFor="agree">I agree to the Seller Broker Agreement</Label>
+            {/* Scrollable body — the important bits are flex-1 + min-h-0 + overflow-y-auto */}
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4 space-y-4">
+              <div className="whitespace-pre-line rounded-md border bg-muted/30 p-3 text-sm">
+                {AGREEMENT_TEXT}
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="signName">Type your full legal name to sign</Label>
-                <Input
-                  id="signName"
-                  placeholder="Full legal name"
-                  value={agreementName}
-                  onChange={(e) => setAgreementName(e.target.value)}
-                  maxLength={120}
-                />
+              <div className="space-y-3">
+                <div className="flex items-center space-x-2">
+                  <Checkbox
+                    id="agree"
+                    checked={agreementChecked}
+                    onCheckedChange={(v: boolean | "indeterminate") => setAgreementChecked(v === true)}
+                  />
+                  <Label htmlFor="agree">I agree to the Seller Broker Agreement</Label>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="signName">Type your full legal name to sign</Label>
+                  <Input
+                    id="signName"
+                    placeholder="Full legal name"
+                    value={agreementName}
+                    onChange={(e) => setAgreementName(e.target.value)}
+                    maxLength={120}
+                  />
+                </div>
               </div>
             </div>
+
+            {/* Sticky footer pinned to actual bottom */}
+            <DialogFooter className="sticky bottom-0 z-10 border-t bg-background px-6 py-4">
+              <Button variant="outline" onClick={() => setShowAgreement(false)} disabled={isSubmitting}>
+                Cancel
+              </Button>
+              <Button
+                onClick={onConfirmSign}
+                disabled={isSubmitting || !agreementChecked || !agreementName.trim()}
+              >
+                {isSubmitting ? "Submitting..." : "Sign & Submit"}
+              </Button>
+            </DialogFooter>
           </div>
-
-          <DialogFooter className="sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t bg-background p-4">
-            <Button variant="outline" onClick={() => setShowAgreement(false)} disabled={isSubmitting}>
-              Cancel
-            </Button>
-            <Button onClick={onConfirmSign} disabled={isSubmitting || !agreementChecked || !agreementName.trim()}>
-              {isSubmitting ? "Submitting..." : "Sign & Submit"}
-            </Button>
-          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
