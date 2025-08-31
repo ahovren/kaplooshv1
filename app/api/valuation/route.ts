@@ -1,5 +1,6 @@
 // app/api/valuation/route.ts
 import { NextResponse } from "next/server"
+import { getClientIp, hitRateLimit, setRateLimitHeaders } from "@/lib/server/rateLimit"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -33,13 +34,29 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  // 🔒 rate limit: 10/min/IP
+  const ip = getClientIp(req)
+  const rl = hitRateLimit(`${ip}:/api/valuation`, { limit: 10, windowMs: 60_000 })
+
+  if (rl.limited) {
+    const res = NextResponse.json({ ok: false, error: "Too many requests" }, { status: 429 })
+    setRateLimitHeaders(res.headers, rl)
+    return res
+  }
+
   try {
     const b = (await req.json()) as Partial<ValuationInput> | null
-    if (!b) return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 })
+    if (!b) {
+      const res = NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 })
+      setRateLimitHeaders(res.headers, rl)
+      return res
+    }
 
     const revenueTTM = Number(b.revenueTTM ?? 0)
-    if (revenueTTM <= 0) {
-      return NextResponse.json({ ok: false, error: "Revenue (TTM) required" }, { status: 400 })
+    if (!(Number.isFinite(revenueTTM)) || revenueTTM <= 0) {
+      const res = NextResponse.json({ ok: false, error: "Revenue (TTM) required" }, { status: 400 })
+      setRateLimitHeaders(res.headers, rl)
+      return res
     }
 
     const growthPct = Number(b.growthPct ?? 0)
@@ -50,7 +67,6 @@ export async function POST(req: Request) {
     const ownerHours = Math.max(0, Number(b.ownerHours ?? 0))
     const churnPct = pct(Number(b.churnPct ?? 0))
 
-    // Basis precedence: EBITDA > Profit > Revenue
     const ebitdaTTM = Number(b.ebitdaTTM ?? 0)
     const profitTTM = ebitdaTTM > 0
       ? undefined
@@ -61,14 +77,12 @@ export async function POST(req: Request) {
           : 0
 
     const isEbitda = ebitdaTTM > 0
-    const isProfitable = !isEbitda && profitTTM! > 0
+    const isProfitable = !isEbitda && (Number(profitTTM) > 0)
 
     let multiple = isEbitda ? 3.0 : isProfitable ? 2.4 : 1.0
-    if (isEbitda) {
-      // lightweight EBITDA bias
-      multiple += 0.5
-    } else if (isProfitable) {
-      const margin = clamp((profitTTM as number) / revenueTTM, 0, 0.7)
+    if (isEbitda) multiple += 0.5
+    else if (isProfitable) {
+      const margin = clamp(Number(profitTTM) / revenueTTM, 0, 0.7)
       multiple += margin * 2.0
     } else {
       multiple = 0.4 + (Math.min(revenueTTM, 1_000_000) / 1_000_000) * 0.4
@@ -126,7 +140,7 @@ export async function POST(req: Request) {
     }
     const confidence = clamp(signals / keys.length, 0.2, 1)
 
-    return NextResponse.json({
+    const res = NextResponse.json({
       ok: true,
       result: {
         basis,
@@ -135,8 +149,12 @@ export async function POST(req: Request) {
         confidence: Number((confidence * 100).toFixed(0)),
       },
     })
+    setRateLimitHeaders(res.headers, rl)
+    return res
   } catch (e) {
     console.error(e)
-    return NextResponse.json({ ok: false, error: "Server error" }, { status: 500 })
+    const res = NextResponse.json({ ok: false, error: "Server error" }, { status: 500 })
+    setRateLimitHeaders(res.headers, rl)
+    return res
   }
 }

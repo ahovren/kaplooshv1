@@ -7,23 +7,16 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import {
-  DollarSign,
-  Eye,
-  MessageSquare,
-  Plus,
-  Settings,
-  BarChart3,
-  ShoppingCart,
-  FileText,
-} from "lucide-react"
+import { DollarSign, Eye, MessageSquare, Plus, Settings, BarChart3, ShoppingCart, FileText } from "lucide-react"
 import { formatCurrency, formatNumber, formatDate } from "@/lib/utils"
 
-// 🔧 Use your existing singletons from lib/firebase
+// 🔧 singleton instances
 import { auth, db } from "@/lib/firebase"
 
 import {
   collection,
+  doc,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -55,9 +48,6 @@ type DbConversation = {
 }
 
 export default function DashboardPage() {
-  // ❌ removed useMemo(() => getAuthInstance())
-  // ❌ removed useMemo(() => getDb())
-
   const [user, setUser] = useState<{ uid: string; displayName: string | null; email: string | null } | null>(null)
   const [role, setRole] = useState<"seller" | "buyer" | "admin">("buyer")
   const [listings, setListings] = useState<DbListing[]>([])
@@ -72,31 +62,54 @@ export default function DashboardPage() {
     return { totalListings, totalViews, totalRevenue, activeConversations }
   }, [listings, conversations])
 
-  // Auth state (now using the real auth singleton)
   useEffect(() => {
+    let alive = true
     const unsub = auth.onAuthStateChanged(async (u) => {
+      if (!alive) return
+
       if (!u) {
         setUser(null)
+        setRole("buyer")
         setListings([])
         setConversations([])
         setLoading(false)
         return
       }
+
       setUser({ uid: u.uid, displayName: u.displayName, email: u.email })
       setLoading(true)
+
       try {
+        // load role from profile (defaults to "buyer")
+        const profileSnap = await getDoc(doc(db, "users", u.uid))
+        const profileRole = (profileSnap.exists() ? (profileSnap.data() as any).role : "buyer") as
+          | "buyer"
+          | "seller"
+          | "admin"
+        if (!alive) return
+        setRole(profileRole)
+
         await Promise.all([
-          fetchListings(db, u.uid, setListings),
-          fetchConversations(db, u.uid, setConversations),
+          fetchListings(db, u.uid, (rows) => alive && setListings(rows)),
+          fetchConversations(db, u.uid, (rows) => alive && setConversations(rows)),
         ])
+      } catch (e) {
+        console.warn("dashboard load error:", e)
+        if (alive) {
+          setListings([])
+          setConversations([])
+        }
       } finally {
-        setLoading(false)
+        if (alive) setLoading(false)
       }
     })
-    return () => unsub()
+    return () => {
+      alive = false
+      unsub()
+    }
   }, [])
 
-  if (!user || loading) {
+  if (!user && loading) {
     return (
       <div className="container mx-auto px-4 py-8">
         <div className="animate-pulse space-y-4">
@@ -111,7 +124,21 @@ export default function DashboardPage() {
     )
   }
 
-  const effectiveRole: "seller" | "buyer" | "admin" = listings.length > 0 ? "seller" : role
+  if (!user && !loading) {
+    return (
+      <div className="container mx-auto px-4 py-16 text-center">
+        <h1 className="text-2xl font-bold mb-2">Please sign in</h1>
+        <p className="text-muted-foreground mb-6">You need an account to view your dashboard.</p>
+        <Button asChild>
+          <Link href={`/auth/login?next=${encodeURIComponent("/dashboard")}`}>Sign in</Link>
+        </Button>
+      </div>
+    )
+  }
+
+  // user is guaranteed here
+  const effectiveRole: "seller" | "buyer" | "admin" =
+    role === "admin" ? "admin" : listings.length > 0 ? "seller" : role
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -119,7 +146,7 @@ export default function DashboardPage() {
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-3xl font-bold">Dashboard</h1>
-          <p className="text-muted-foreground">Welcome back, {user.displayName || user.email}</p>
+          <p className="text-muted-foreground">Welcome back, {user!.displayName || user!.email}</p>
         </div>
         <div className="flex items-center gap-4">
           <Button asChild variant="outline">
@@ -170,7 +197,7 @@ export default function DashboardPage() {
               <Eye className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{"0"}</div>
+              <div className="text-2xl font-bold">{formatNumber(stats.totalViews)}</div>
               <p className="text-xs text-muted-foreground">Monthly traffic across listings</p>
             </CardContent>
           </Card>
@@ -216,10 +243,10 @@ export default function DashboardPage() {
                   <CardContent className="pt-6 text-center">
                     <FileText className="mx-auto h-12 w-12 text-gray-400 mb-4" />
                     <h3 className="text-lg font-medium mb-2">No listings yet</h3>
-                    <p className="text-muted-foreground mb-4">
-                      Create your first business listing to get started.
-                    </p>
-                    <Button asChild><Link href="/sell/create">Create Listing</Link></Button>
+                    <p className="text-muted-foreground mb-4">Create your first business listing to get started.</p>
+                    <Button asChild>
+                      <Link href="/sell/create">Create Listing</Link>
+                    </Button>
                   </CardContent>
                 </Card>
               ) : (
@@ -293,7 +320,9 @@ export default function DashboardPage() {
               <p className="text-muted-foreground mb-4">
                 Browse our marketplace to find your next business opportunity.
               </p>
-              <Button asChild><Link href="/browse">Browse Listings</Link></Button>
+              <Button asChild>
+                <Link href="/browse">Browse Listings</Link>
+              </Button>
             </CardContent>
           </Card>
         </TabsContent>
@@ -328,12 +357,8 @@ export default function DashboardPage() {
                           <h4 className="font-medium">Conversation</h4>
                           <span className="text-xs text-muted-foreground">{formatDate(updated)}</span>
                         </div>
-                        {c.listing?.title && (
-                          <p className="text-sm text-blue-600 mb-1">Re: {c.listing.title}</p>
-                        )}
-                        <p className="text-sm text-muted-foreground">
-                          {c.lastMessage?.content || "No messages yet."}
-                        </p>
+                        {c.listing?.title && <p className="text-sm text-blue-600 mb-1">Re: {c.listing.title}</p>}
+                        <p className="text-sm text-muted-foreground">{c.lastMessage?.content || "No messages yet."}</p>
                       </div>
                       <Button variant="outline" size="sm" asChild>
                         <Link href={`/messages/${c.id}`}>Reply</Link>
@@ -376,34 +401,32 @@ export default function DashboardPage() {
 
 /* ---------------- helpers ---------------- */
 
-async function fetchListings(
-  db: Firestore,
-  uid: string,
-  setListings: (rows: DbListing[]) => void
-) {
-  const ref = collection(db, "listings")
-  const q1 = query(ref, where("sellerUid", "==", uid), orderBy("createdAt", "desc"), limit(200))
-  const snap1 = await getDocs(q1)
-  if (!snap1.empty) {
-    setListings(snap1.docs.map((d) => ({ id: d.id, ...(d.data() as any) })))
-    return
+async function fetchListings(db: Firestore, uid: string, setListings: (rows: DbListing[]) => void) {
+  try {
+    const ref = collection(db, "listings")
+    const q1 = query(ref, where("sellerUid", "==", uid), orderBy("createdAt", "desc"), limit(200))
+    const snap1 = await getDocs(q1)
+    if (!snap1.empty) {
+      setListings(snap1.docs.map((d) => ({ id: d.id, ...(d.data() as any) })))
+      return
+    }
+    const q2 = query(ref, where("ownerId", "==", uid), orderBy("createdAt", "desc"), limit(200))
+    const snap2 = await getDocs(q2)
+    setListings(snap2.docs.map((d) => ({ id: d.id, ...(d.data() as any) })))
+  } catch (e) {
+    console.warn("fetchListings error:", e)
+    setListings([])
   }
-  const q2 = query(ref, where("ownerId", "==", uid), orderBy("createdAt", "desc"), limit(200))
-  const snap2 = await getDocs(q2)
-  setListings(snap2.docs.map((d) => ({ id: d.id, ...(d.data() as any) })))
 }
 
-async function fetchConversations(
-  db: Firestore,
-  uid: string,
-  setConversations: (rows: DbConversation[]) => void
-) {
+async function fetchConversations(db: Firestore, uid: string, setConversations: (rows: DbConversation[]) => void) {
   try {
     const ref = collection(db, "conversations")
     const q = query(ref, where("participantIds", "array-contains", uid), orderBy("updatedAt", "desc"), limit(20))
     const snap = await getDocs(q)
     setConversations(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })))
-  } catch {
+  } catch (e) {
+    console.warn("fetchConversations error:", e)
     setConversations([])
   }
 }

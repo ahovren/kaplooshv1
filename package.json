@@ -10,6 +10,7 @@
     "dev:bot": "tsx watch bot/index.ts",
     "dev:all": "npm-run-all -p dev dev:bot"
   },
+  "engines": { "node": ">=20" },
   "dependencies": {
     "@hookform/resolvers": "latest",
     "@radix-ui/react-accordion": "1.2.2",

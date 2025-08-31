@@ -1,3 +1,4 @@
+// app/account/page.tsx
 "use client"
 
 import { useEffect, useState } from "react"
@@ -14,9 +15,10 @@ import { User, Shield, CreditCard, ArrowLeft } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { formatDate } from "@/lib/utils"
 
+// Firebase
 import { auth, db } from "@/lib/firebase"
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from "firebase/firestore"
-import { updateProfile } from "firebase/auth"
+import { updateProfile } from "firebase/auth" // keep only this from auth
 
 type UserDoc = {
   uid: string
@@ -53,66 +55,49 @@ export default function AccountPage() {
   })
 
   useEffect(() => {
-    const unsub = auth.onAuthStateChanged(async (u) => {
+  const unsub = auth.onAuthStateChanged(async (u) => {
+    setLoading(true)
+    try {
       if (!u) {
         setUserDoc(null)
-        setLoading(false)
         return
       }
-      try {
-        const uref = doc(db, "users", u.uid)
-        const snap = await getDoc(uref)
-
-        if (!snap.exists()) {
-          const fresh: UserDoc = {
-            uid: u.uid,
-            displayName: u.displayName || "",
-            email: u.email || "",
-            role: "buyer",
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          }
-          await setDoc(uref, clean(fresh))
-          setUserDoc({ ...fresh, createdAt: new Date(), updatedAt: new Date() } as any)
-          setProfileData({
-            displayName: fresh.displayName,
-            email: fresh.email,
-            phone: "",
-            company: "",
-            bio: "",
-            website: "",
-          })
-        } else {
-          const data = snap.data() as UserDoc
-          setUserDoc({ ...data, uid: u.uid })
-          setProfileData({
-            displayName: data.displayName || "",
-            email: data.email || u.email || "",
-            phone: data.phone || "",
-            company: data.company || "",
-            bio: (data.bio || "").slice(0, BIO_MAX),
-            website: data.website || "",
-          })
-        }
-      } finally {
-        setLoading(false)
+      const snap = await getDoc(doc(db, "users", u.uid))
+      if (!snap.exists()) {
+        // Optional: create a basic profile if missing
+        await setDoc(doc(db, "users", u.uid), {
+          uid: u.uid,
+          email: u.email || "",
+          displayName: u.displayName || "",
+          role: "buyer",
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
       }
-    })
-    return () => unsub()
-  }, [])
+      const data = (await getDoc(doc(db, "users", u.uid))).data()!
+      setUserDoc({ ...data, uid: u.uid } as any)
+    } catch (err: any) {
+      console.error("Account load failed:", err)
+      // if this still says 'missing/insufficient permissions',
+      // rules/enforcement aren't set as above.
+    } finally {
+      setLoading(false)
+    }
+  })
+  return () => unsub()
+}, [])
+
 
   const handleProfileSave = async () => {
     if (!userDoc) return
     setSaving(true)
     try {
-      // tiny sanitizers
       const website = profileData.website?.trim()
       const normalizedWebsite =
         website && !/^https?:\/\//i.test(website) ? `https://${website}` : website
       const phone = profileData.phone?.trim()
       const bio = (profileData.bio || "").slice(0, BIO_MAX)
 
-      // keep Auth displayName in sync
       const auser = auth.currentUser
       if (auser && auser.displayName !== profileData.displayName) {
         await updateProfile(auser, { displayName: profileData.displayName })
@@ -120,7 +105,7 @@ export default function AccountPage() {
 
       await updateDoc(doc(db, "users", userDoc.uid), clean({
         displayName: profileData.displayName,
-        email: profileData.email, // contact email only
+        email: profileData.email,
         phone,
         company: profileData.company?.trim(),
         bio,
@@ -191,7 +176,7 @@ export default function AccountPage() {
           </Card>
         </div>
 
-        {/* Tabs (Notifications removed) */}
+        {/* Tabs */}
         <div className="lg:col-span-3">
           <Tabs defaultValue="profile" className="space-y-6">
             <TabsList className="grid w-full grid-cols-3">
@@ -200,6 +185,7 @@ export default function AccountPage() {
               <TabsTrigger value="billing">Billing</TabsTrigger>
             </TabsList>
 
+            {/* Profile */}
             <TabsContent value="profile">
               <Card>
                 <CardHeader>
@@ -262,7 +248,9 @@ export default function AccountPage() {
                   </div>
 
                   <div>
-                    <Label htmlFor="bio">Bio <span className="text-xs text-muted-foreground">(max {BIO_MAX} chars)</span></Label>
+                    <Label htmlFor="bio">
+                      Bio <span className="text-xs text-muted-foreground">(max {BIO_MAX} chars)</span>
+                    </Label>
                     <Textarea
                       id="bio"
                       placeholder="Tell others about yourself…"
@@ -286,22 +274,24 @@ export default function AccountPage() {
               </Card>
             </TabsContent>
 
+            {/* Security (no MFA) */}
             <TabsContent value="security">
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <Shield className="h-5 w-5" />
-                    Security Settings
+                    Security
                   </CardTitle>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-2">
                   <p className="text-sm text-muted-foreground">
-                    Password & 2FA settings coming soon.
+                    Multi-factor authentication is disabled for this project. Your account is protected by your password.
                   </p>
                 </CardContent>
               </Card>
             </TabsContent>
 
+            {/* Billing */}
             <TabsContent value="billing">
               <Card>
                 <CardHeader>

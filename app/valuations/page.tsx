@@ -16,9 +16,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Calculator, TrendingUp, DollarSign, Users, Code, Mail } from "lucide-react"
 import { createValuationSchema as externalSchema, type CreateValuation } from "@/lib/schemas"
 import { formatCurrency } from "@/lib/utils"
+import Turnstile from "@/components/common/Turnstile"
 
-const TECH_OPTIONS = ["React","Vue.js","Angular","Next.js","Node.js","Python","Django","Flask","Ruby on Rails","PHP","Laravel","WordPress","Shopify","WooCommerce","PostgreSQL","MySQL","MongoDB","Redis","AWS","Google Cloud","Vercel"]
-const NICHE_OPTIONS = ["SaaS","E-commerce","Content/Media","Marketplace","Mobile App","Newsletter","Affiliate","Dropshipping","Education","Healthcare","Fintech"]
+// ——— Options ———
+const TECH_OPTIONS = ["React","Vue.js","Angular","Next.js","Node.js","Python","Django","Flask","Ruby on Rails","PHP","Laravel","WordPress","Shopify","WooCommerce","PostgreSQL","MySQL","MongoDB","Redis","AWS","Google Cloud","Vercel"] as const
+const NICHE_OPTIONS = ["SaaS","E-commerce","Content/Media","Marketplace","Mobile App","Newsletter","Affiliate","Dropshipping","Education","Healthcare","Fintech"] as const
 const CHANNEL_OPTIONS = [
   { key: "organic", label: "Organic Search" },
   { key: "paid", label: "Paid Advertising" },
@@ -28,9 +30,9 @@ const CHANNEL_OPTIONS = [
   { key: "direct", label: "Direct Traffic" },
   { key: "affiliate", label: "Affiliate" },
   { key: "other", label: "Other" },
-]
+] as const
 
-// ---------- Types ----------
+// ——— Types ———
 type FormValues = CreateValuation & {
   recurringPct: number
   sessionsMonthly: number
@@ -53,7 +55,7 @@ type FormValues = CreateValuation & {
   otherAddbacks?: number
 }
 
-// ---------- Fallback schema ----------
+// ——— Fallback schema ———
 const FALLBACK_SCHEMA = z.object({
   revenue: z.coerce.number().nonnegative().default(0),
   profit: z.coerce.number().nonnegative().optional(),
@@ -65,10 +67,13 @@ const FALLBACK_SCHEMA = z.object({
   tech: z.array(z.string()).default([]),
 })
 
+// If the external schema exists, use it; otherwise fallback.
+// We extend via form fields manually; for TS compatibility we type the resolver as any.
 const BASE_SCHEMA: z.ZodTypeAny = externalSchema ?? FALLBACK_SCHEMA
+
 const DRAFT_KEY = "valuation:draft:v1"
 
-// --- helpers ---
+// ——— helpers ———
 async function safeJson(res: Response) {
   const ct = res.headers.get("content-type") || ""
   if (ct.includes("application/json")) return res.json()
@@ -76,7 +81,6 @@ async function safeJson(res: Response) {
   return { ok: false, error: text?.slice(0, 300) || "Non-JSON response" }
 }
 
-// Advice generator
 type Advice = { title: string; detail: string }
 function buildAdvice(opts: {
   inputs?: Partial<{
@@ -226,14 +230,13 @@ export default function ValuationsPage() {
   const [selectedTech, setSelectedTech] = useState<string[]>([])
   const [channelMix, setChannelMix] = useState<Record<string, number>>({})
   const [email, setEmail] = useState("")
-  const [emailSending, setEmailSending] = useState(false)
   const [emailError, setEmailError] = useState<string | null>(null)
-  const [emailSuccess, setEmailSuccess] = useState<string | null>(null)
   const [lastInputs, setLastInputs] = useState<FormValues | null>(null)
   const [persistId, setPersistId] = useState<string | null>(null)
+  const [tsToken, setTsToken] = useState<string | null>(null) // Turnstile (email gate)
 
   const form = useForm<FormValues>({
-    resolver: zodResolver(BASE_SCHEMA),
+    resolver: zodResolver(BASE_SCHEMA as any),
     defaultValues: {
       revenue: 0, profit: 0, growth: 0, churn: 0, channelMix: {}, age: 0, niche: "", tech: [],
       recurringPct: 0, sessionsMonthly: 0, ownerHours: 0, customers: 0,
@@ -263,13 +266,33 @@ export default function ValuationsPage() {
         }
       }
     } catch {}
-  }, [form])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // autosave (debounced)
+  const watched = form.watch()
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      try {
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({
+          form: watched,
+          selectedTech,
+          channelMix,
+        }))
+      } catch {}
+    }, 400)
+    return () => window.clearTimeout(id)
+  }, [watched, selectedTech, channelMix])
 
   const progress = (Math.min(step, FORM_STEPS) / FORM_STEPS) * 100
-  const organicPct = channelMix.organic || 0
-  const channelConcentrationPct = useMemo(() => {
-    const vals = Object.values(channelMix)
-    return vals.length ? Math.max(...vals) : 0
+
+  // live UI stats for the channel section
+  const totals = useMemo(() => {
+    const safeVals = Object.values(channelMix).map((n) => Math.max(0, Number(n) || 0))
+    const sum = safeVals.reduce((a, b) => a + b, 0)
+    const top = safeVals.length ? Math.max(...safeVals) : 0
+    const organic = Math.max(0, Number(channelMix.organic || 0))
+    return { sum, top, organic }
   }, [channelMix])
 
   const nextStep = () => setStep((s) => Math.min(s + 1, FORM_STEPS))
@@ -277,12 +300,12 @@ export default function ValuationsPage() {
   const isValidEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
 
   const handleChannelChange = (channel: string, value: number) => {
-    const updated = { ...channelMix, [channel]: value }
+    const updated = { ...channelMix, [channel]: Math.max(0, Number(value) || 0) }
     setChannelMix(updated)
     form.setValue("channelMix", updated as any)
   }
 
-  // Guard submit so it only runs on step 4 (avoids skipping EBITDA)
+  // guard submit so it only runs on step 4
   const handleFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (step < FORM_STEPS) {
@@ -295,46 +318,52 @@ export default function ValuationsPage() {
   const onSubmit = async (data: FormValues) => {
     setIsLoading(true)
     setEmailError(null)
-    setEmailSuccess(null)
+
+    // ---- Channel mix: clamp & normalize for server logic
+    const safeMix = Object.fromEntries(
+      Object.entries(channelMix).map(([k, v]) => [k, Math.max(0, Number(v) || 0)])
+    )
+    const sum = Object.values(safeMix).reduce((a, b) => a + b, 0)
+    const normalizedMix =
+      sum > 0
+        ? Object.fromEntries(Object.entries(safeMix).map(([k, v]) => [k, (Number(v) * 100) / sum]))
+        : safeMix
+
+    const organicPct = Number(normalizedMix.organic ?? 0)
+    const channelConcentrationPct = Object.values(normalizedMix).length
+      ? Math.max(...Object.values(normalizedMix).map(Number))
+      : 0
+
+    // ---- EBITDA guardrails
+    const n = (x: unknown) => (Number.isFinite(Number(x)) ? Number(x) : 0)
+    const rawEBITDA =
+      n(data.ebitdaTTM) ||
+      (n(data.niTTM) + n(data.interestTTM) + n(data.taxesTTM) + n(data.depreciationTTM) + n(data.amortizationTTM))
+    const addbacks = n(data.ownerCompAddback) + n(data.nonRecurringAddbacks) + n(data.otherAddbacks)
+    const normalizedEBITDA = Math.max(0, rawEBITDA + addbacks)
 
     try {
-      // derive EBITDA if user didn’t enter it
-      const rawEBITDA =
-        (data.ebitdaTTM ??
-          ((data.niTTM ?? 0) +
-            (data.interestTTM ?? 0) +
-            (data.taxesTTM ?? 0) +
-            (data.depreciationTTM ?? 0) +
-            (data.amortizationTTM ?? 0))) || 0
-
-      const addbacks =
-        (data.ownerCompAddback ?? 0) +
-        (data.nonRecurringAddbacks ?? 0) +
-        (data.otherAddbacks ?? 0)
-
-      const normalizedEBITDA = Math.max(0, rawEBITDA + addbacks)
-
+      // 1) Calculate
       const payload = {
-        revenueTTM: Number(data.revenue || 0),
-        profitTTM: Number(data.profit || 0) || undefined,
+        revenueTTM: n(data.revenue),
+        profitTTM: n(data.profit) || undefined,
         ebitdaTTM: normalizedEBITDA || undefined,
-        growthPct: Number(data.growth || 0),
-        recurringPct: Number(data.recurringPct || 0),
-        ageYears: Number(data.age || 0),
-        ownerHours: Number(data.ownerHours || 0),
-        sessionsMonthly: Number(data.sessionsMonthly || 0),
-        organicPct: Number(organicPct || 0),
-        churnPct: Number(data.churn || 0),
-        customers: Number(data.customers || 0) || undefined,
-        supplierConcentrationPct: Number(data.supplierConcentrationPct || 0) || undefined,
-        channelConcentrationPct: Number(channelConcentrationPct || 0) || undefined,
-        customerConcentrationPct: Number(data.customerConcentrationPct || 0) || undefined,
+        growthPct: n(data.growth),
+        recurringPct: n(data.recurringPct),
+        ageYears: n(data.age),
+        ownerHours: n(data.ownerHours),
+        sessionsMonthly: n(data.sessionsMonthly),
+        organicPct,
+        churnPct: n(data.churn),
+        customers: n(data.customers) || undefined,
+        supplierConcentrationPct: n(data.supplierConcentrationPct) || undefined,
+        channelConcentrationPct: n(channelConcentrationPct) || undefined,
+        customerConcentrationPct: n(data.customerConcentrationPct) || undefined,
         platformRisk: data.platformRisk || "medium",
-        nicheDurability: Number(data.nicheDurability || 3) as 1|2|3|4|5,
-        brandStrength: Number(data.brandStrength || 3) as 1|2|3|4|5,
+        nicheDurability: (n(data.nicheDurability) || 3) as 1 | 2 | 3 | 4 | 5,
+        brandStrength: (n(data.brandStrength) || 3) as 1 | 2 | 3 | 4 | 5,
       }
 
-      // 1) Calculate
       const res = await fetch("/api/valuation", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -344,8 +373,10 @@ export default function ValuationsPage() {
       if (!res.ok || !json?.ok) throw new Error(json?.error || "Failed to calculate")
 
       const r = json.result as {
-        valuation: { low:number; mid:number; high:number }
-        multiple:number; basis:"ebitda"|"profit"|"revenue"; confidence:number
+        valuation: { low: number; mid: number; high: number }
+        multiple: number
+        basis: "ebitda" | "profit" | "revenue"
+        confidence: number
       }
 
       setValuation({
@@ -358,13 +389,13 @@ export default function ValuationsPage() {
       })
       setLastInputs({ ...data, ebitdaTTM: normalizedEBITDA })
 
-      // 2) Persist the run, capture id
+      // 2) Persist the run (best-effort), capture id
       try {
         const persistRes = await fetch("/api/valuations", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            inputs: { ...(data || {}), ebitdaTTM: normalizedEBITDA, channelMix: { ...(channelMix || {}) } },
+            inputs: { ...(data || {}), ebitdaTTM: normalizedEBITDA, channelMix: { ...(normalizedMix || {}) } },
             calc: {
               valuation: r.valuation,
               multiple: r.multiple,
@@ -385,7 +416,7 @@ export default function ValuationsPage() {
         console.warn("Failed to persist valuation:", persistErr)
       }
 
-      // Go to email gate
+      // 3) Move to email gate; clear draft
       setStep(5)
       try { localStorage.removeItem(DRAFT_KEY) } catch {}
     } catch (error: any) {
@@ -403,12 +434,16 @@ export default function ValuationsPage() {
       setEmailError("Please enter a valid email address to view your valuation.")
       return
     }
+    if (!tsToken) {
+      setEmailError("Please complete the verification.")
+      return
+    }
     try {
       if (persistId) {
         await fetch(`/api/valuations/${persistId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email }),
+          body: JSON.stringify({ email, tsToken }),
         })
       } else {
         await fetch("/api/valuations", {
@@ -421,6 +456,7 @@ export default function ValuationsPage() {
               : null,
             email,
             requestedAt: new Date().toISOString(),
+            tsToken,
           }),
         })
       }
@@ -528,6 +564,16 @@ export default function ValuationsPage() {
               />
               <Button onClick={proceedAfterEmail}>Continue</Button>
             </div>
+
+            {/* Turnstile anti-spam */}
+            <Turnstile
+              siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!}
+              onVerify={(t) => setTsToken(t)}
+              onExpire={() => setTsToken(null)}
+              className="mt-3"
+              theme="auto"
+            />
+
             {emailError && (
               <Alert variant="destructive" className="mt-3">
                 <AlertDescription>{emailError}</AlertDescription>
@@ -543,6 +589,8 @@ export default function ValuationsPage() {
   }
 
   // ---- Wizard (Steps 1–4) ----
+  const tooLowOrHigh = totals.sum < 80 || totals.sum > 120
+
   return (
     <div className="container mx-auto px-4 py-8 max-w-2xl">
       <div className="text-center mb-8">
@@ -663,10 +711,17 @@ export default function ValuationsPage() {
                   ))}
                 </div>
                 <div className="mt-2 text-sm text-muted-foreground">
-                  Total: {Object.values(channelMix).reduce((sum, val) => sum + val, 0)}% ·{" "}
-                  Organic: <strong>{organicPct}%</strong> ·{" "}
-                  Top Channel Concentration: <strong>{channelConcentrationPct}%</strong>
+                  Total: <strong>{totals.sum}%</strong> ·{" "}
+                  Organic: <strong>{totals.organic}%</strong> ·{" "}
+                  Top Channel Concentration: <strong>{totals.top}%</strong>
                 </div>
+                { (totals.sum < 80 || totals.sum > 120) && (
+                  <Alert className="mt-2">
+                    <AlertDescription>
+                      Your channel mix should roughly total 100%. We’ll normalize it before calculating, but dialing it in helps accuracy.
+                    </AlertDescription>
+                  </Alert>
+                )}
               </>
             )}
 

@@ -1,6 +1,7 @@
 // app/layout.tsx
 import type React from "react"
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import { GeistSans } from "geist/font/sans"
 import { GeistMono } from "geist/font/mono"
 import "./globals.css"
@@ -10,6 +11,7 @@ import { Toaster } from "@/components/ui/toaster"
 import { AuthProvider } from "@/lib/auth"
 import Script from "next/script"
 import Analytics from "@/components/Analytics"
+import { headers } from "next/headers"
 
 export const metadata: Metadata = {
   title: "Kaploosh - Buy & Sell Online Businesses",
@@ -19,11 +21,7 @@ export const metadata: Metadata = {
   keywords:
     "online business, marketplace, buy business, sell business, website valuation, digital assets",
   authors: [{ name: "Kaploosh" }],
-  icons: {
-    icon: "/favicon.png",
-    shortcut: "/favicon.png",
-    apple: "/favicon.png",
-  },
+  icons: { icon: "/favicon.png", shortcut: "/favicon.png", apple: "/favicon.png" },
   openGraph: {
     title: "Kaploosh - Buy & Sell Online Businesses",
     description:
@@ -37,16 +35,18 @@ export const metadata: Metadata = {
     description:
       "The premier marketplace for buying and selling profitable online businesses.",
   },
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#0b0b0c" },
+    { color: "#ffffff" },
+  ],
+  other: { "color-scheme": "light dark" },
 }
 
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode
-}) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const isProd = process.env.NODE_ENV === "production"
+  const nonce = (await headers()).get("x-nonce") ?? undefined
 
   return (
     <html
@@ -54,33 +54,39 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${GeistSans.variable} ${GeistMono.variable}`}
     >
-      <body
-        suppressHydrationWarning
-        className="min-h-screen flex flex-col font-sans antialiased"
-      >
+      <body className="min-h-screen flex flex-col font-sans antialiased" suppressHydrationWarning>
         <AuthProvider>
-          <Navbar />
-          <main className="flex-1">{children}</main>
+          <Suspense fallback={null}>
+            <Navbar />
+          </Suspense>
+
+          <main id="content" className="flex-1">
+            {children}
+          </main>
           <Footer />
           <Toaster />
         </AuthProvider>
 
-        {/* Google Analytics (client-only) */}
         {isProd && GA_ID ? (
           <>
             <Script
+              nonce={nonce}
               src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`}
               strategy="afterInteractive"
             />
-            <Script id="ga-init" strategy="afterInteractive">
+            <Script id="ga-init" nonce={nonce} strategy="afterInteractive">
               {`
                 window.dataLayer = window.dataLayer || [];
-                function gtag(){dataLayer.push(arguments);}
+                function gtag(){ dataLayer.push(arguments); }
                 gtag('js', new Date());
-                gtag('config', '${GA_ID}', { send_page_view: false });
+                // page_view sent manually from Analytics.tsx
+                gtag('config', '${GA_ID}', { send_page_view: false, anonymize_ip: true });
               `}
             </Script>
-            <Analytics />
+
+            <Suspense fallback={null}>
+              <Analytics />
+            </Suspense>
           </>
         ) : null}
       </body>
